@@ -76,6 +76,7 @@ EXPECTED_TIERS = {
     "close_terminal_tab": "destructive",
     # screen-aware (screen.py)
     "read_screen": "read",
+    "look_at_screen": "read",
     "find_on_screen": "read",
     "click_text": "reversible",
     "type_into": "reversible",

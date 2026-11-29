@@ -19,7 +19,7 @@ core_tools = [
     "quit_app", "open_url", "media_control", "notify", "set_reminder", "create_reminder", "find_contact", "send_message",
     "send_email", "search_email", "ask_vault", "search_vault", "read_note", "add_todo", "complete_todo", "web_search", "ask_claude",
     # quick spoken requests: deferred, each first cost a tool search (~2 s before the tool ran)
-    "get_now_playing", "get_brightness", "lock_screen", "sleep_display", "get_wifi", "list_browser_tabs",
+    "get_now_playing", "get_brightness", "look_at_screen", "lock_screen", "sleep_display", "get_wifi", "list_browser_tabs",
     "close_browser_tabs", "focus_browser_tab",
     # the SwitchBot plug (lamp): "turn the lamp off when I leave" goes to the model, no tool search first
     "plug_on", "plug_off", "plug_status", "ble_plug_on", "ble_plug_off", "ble_plug_status", "schedule_plug",
@@ -123,7 +123,7 @@ pin_tools = [
     # window titles and Terminal: listing shows what's open, the rest types and runs commands like run_shell
     "list_windows", "list_terminal_tabs", "read_terminal", "send_to_terminal", "open_terminal", "close_terminal_tab",
     # screen-aware: what they read is as personal as a screenshot, what they do as a click or typing
-    "read_screen", "find_on_screen", "click_text", "type_into",
+    "read_screen", "look_at_screen", "find_on_screen", "click_text", "type_into",
 ]
 
 [mac_queue]
