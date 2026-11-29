@@ -58,6 +58,19 @@ _BOTH_MACS = re.compile(r"\b(?:both|all)\s+(?:of\s+)?(?:my\s+|the\s+)?(?:macs|ma
 _BOTH = re.compile(r"\bboth\b|\ball\s+(?:of\s+)?(?:my\s+|the\s+)?(?:macs|macbooks|laptops)\b", re.I)
 
 
+_BOTH_PHRASE = re.compile(
+    r"\s*,?\s*\b(?:on|for|of|from|in)\s+(?:both|all)\s+(?:of\s+)?(?:my\s+|the\s+)?(?:macs|macbooks|laptops|computers)\b",
+    re.I,
+)
+
+
+def without_every_mac(text: str) -> str:
+    """ "what's the battery on both my Macs" → "what's the battery": the fast path only claims plain requests
+    (with the phrase left in, it went to Sonnet at $0.14, 2026-11-28)."""
+    rest = re.sub(r"\s{2,}", " ", _BOTH_PHRASE.sub("", text)).strip()
+    return rest or text
+
+
 def every_mac(text: str, mac_tool: bool) -> bool:
     """ "On both my Macs" always; a bare "both" ("set the brightness of both of them to 90%") only when the tool is
     a Mac tool, where it can only mean the two Macs."""

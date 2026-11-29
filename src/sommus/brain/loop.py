@@ -351,6 +351,7 @@ class Brain:
         mac, text = devices.which_mac(text, others) if others else ("", text)
         if others and not mac and devices.every_mac(text, mac_tool=False):
             mac = devices.EVERY_MAC  # "turn the volume down on both my Macs"
+            text = devices.without_every_mac(text)
         token = nodes_mod.TARGET_MAC.set(mac)
         try:
             async for event in self._handle(text, confirm):

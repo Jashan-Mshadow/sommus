@@ -94,3 +94,15 @@ def test_currency_leaves_other_requests_alone(text):
     from sommus.brain import fastpath
 
     assert fastpath.currency(text) is None
+
+
+def test_battery_on_both_macs_is_free_and_says_each():
+    from sommus import devices
+
+    assert devices.without_every_mac("what's the battery on both my Macs") == "what's the battery"
+    both = "MacBook Air: 100%, discharging, 11:43 remaining\nMacBook Pro: 56%, discharging, 7:14 remaining"
+    assert (
+        say_battery(both)
+        == "Your MacBook Air is at 100%, about 12 hours left. Your MacBook Pro is at 56%, about 7 hours left."
+    )
+    assert say_battery("MacBook Air: not reachable right now.") == "MacBook Air isn't reachable right now."

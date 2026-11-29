@@ -770,6 +770,10 @@ def say_audio_output(raw: str) -> str:
 
 def say_battery(raw: str) -> str:
     """'63%, discharging, 5:08 remaining, on Battery Power' -> "You're at 63%, about 5 hours left." """
+    if "\n" in raw.strip():  # both Macs: one line each
+        return " ".join(say_battery(line) for line in raw.strip().splitlines() if line.strip())
+    if raw.strip().endswith("not reachable right now."):
+        return raw.strip().replace(": not reachable right now.", " isn't reachable right now.")
     percent = re.search(r"(\d+)%", raw)
     if not percent:
         return raw
