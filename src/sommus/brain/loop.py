@@ -19,7 +19,7 @@ from typing import Any
 
 import anthropic
 
-from sommus import costs, scenes, status, supplements, wakeup
+from sommus import costs, devices, scenes, status, supplements, wakeup
 from sommus.brain import budget as spending
 from sommus.brain import campus, diary, fastpath, hidden
 from sommus.brain import nodes as nodes_mod
@@ -331,6 +331,19 @@ class Brain:
         return wire
 
     async def handle(self, text: str, confirm: ConfirmFn) -> AsyncIterator[Event]:
+        """One request. "... on my Pro" sends this request's Mac tools to that Mac (nodes.TARGET_MAC); the phrase
+        is taken out first, so the fast path and the model see a plain Mac request."""
+        others = self.hub.other_macs() if hasattr(self.hub, "other_macs") else set()
+        mac, text = devices.which_mac(text, others) if others else ("", text)
+        token = nodes_mod.TARGET_MAC.set(mac)
+        try:
+            async for event in self._handle(text, confirm):
+                yield event
+        finally:
+            with contextlib.suppress(ValueError):  # closed from another context: nothing left to reset
+                nodes_mod.TARGET_MAC.reset(token)
+
+    async def _handle(self, text: str, confirm: ConfirmFn) -> AsyncIterator[Event]:
         wake = getattr(self, "wakeups", None)  # bare test brains have none
         if wake is not None and wake.ringing():  # an alarm is going: any word from him means he's up
             if answer := await wake.heard(text, getattr(self, "source", "")):

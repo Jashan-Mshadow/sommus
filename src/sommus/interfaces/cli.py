@@ -1770,6 +1770,11 @@ def main() -> None:
             from sommus.interfaces import ui
 
             ui.run()
+        elif args.command == "live" and config.this_mac():
+            raise SystemExit(
+                f"This is the {config.this_mac()} Mac (SOMMUS_MAC in .env): it only serves its tools with "
+                "`sommus node`. Live mode runs on the main Mac only, so two Macs never answer at once."
+            )
         elif args.command == "node":
             from sommus import remote
 

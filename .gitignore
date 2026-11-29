@@ -18,3 +18,4 @@ data/
 .mcp.json
 profile.md
 scripts/sommus-live.command
+scripts/sommus-node.command

@@ -42,6 +42,33 @@ def pick(options: dict[str, Match], here: str, available: Callable[[str], bool])
     return None
 
 
+# "Turn the volume up on my Pro", "open Chrome on the MacBook Pro", "what's my Pro's battery": which of Jashan's Macs a
+# request is for. Only the phrase is taken out, so the fast path and the model see a plain Mac request. The Air is
+# the default Mac, so naming it just removes the phrase.
+_MAC_PHRASE = re.compile(
+    r"\s*,?\s*\b(?:on|to|from|for|with|in|using)\s+(?:my|the)\s+(?:mac\s*book\s+|mac\s+)?(pro|air)\b(?:\s+laptop)?"
+    r"|\s*\bmy\s+(?:mac\s*book\s+)?(pro|air)(?:'s|s')"
+    r"|\s*\b(?:the\s+|my\s+)?mac\s*book\s+(pro|air)\b(?:'s)?",
+    re.IGNORECASE,
+)
+
+
+def which_mac(text: str, macs: Iterable[str] = ("pro",)) -> tuple[str, str]:
+    """('pro', the request without "on my Pro") when it names one of the other Macs; ('', text) otherwise."""
+    found = _MAC_PHRASE.search(text)
+    if not found:
+        return "", text
+    name = next(g for g in found.groups() if g).lower()
+    filler = " my " if found.group(2) else " "  # "my Pro's battery" → "my battery"
+    rest = (text[: found.start()] + filler + text[found.end() :]).strip()
+    rest = re.sub(r"\s{2,}", " ", rest)
+    if name == "air":
+        return "", rest or text
+    if name not in set(macs) or not rest:
+        return "", text
+    return name, rest
+
+
 TIMER_TITLE = re.compile(r"^Timer \((\d+(?:\.\d+)?) (min|hr)\)$")
 
 

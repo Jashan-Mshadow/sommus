@@ -19,6 +19,9 @@ class NodeConfig:
     env: dict[str, str] = field(default_factory=dict)
     where: str = ""  # "mac" = needs the Mac (apps, screen, Claude Code); "" = runs wherever the brain runs
     url: str | None = None  # set on the server for Mac nodes: reached over the tailnet instead of launched
+    # On the server, the same Mac node on Jashan's other Macs: (("pro", url), ...). Calls go there only when a
+    # request names that Mac ("on my Pro"); otherwise `url` (the Air, the always-on Mac) gets them.
+    other_macs: tuple[tuple[str, str], ...] = ()
 
 
 def role() -> str:
@@ -34,8 +37,27 @@ def deploy(path: Path | None = None) -> dict:
         "mac_host": "100.76.57.64",
         "mac_port": 8790,
         "telegram": "server",
+        "macs": {},
         **section("deploy", path),
     }
+
+
+def this_mac() -> str:
+    """'' on the main Mac (the Air, which runs `sommus live`), else its name from [deploy] macs: SOMMUS_MAC=pro in
+    the Pro's .env. That Mac only serves its tools (`sommus node`); it never runs live mode."""
+    return os.environ.get("SOMMUS_MAC", "").strip().lower()
+
+
+def own_host(path: Path | None = None) -> str:
+    """The tailnet address this Mac's `sommus node` listens on."""
+    settings = deploy(path)
+    mac = this_mac()
+    if not mac:
+        return settings["mac_host"]
+    macs = settings.get("macs", {})
+    if mac not in macs:
+        raise SystemExit(f"SOMMUS_MAC={mac} but [deploy] macs in config.toml has no '{mac}' address.")
+    return macs[mac]
 
 
 @dataclass(frozen=True)
@@ -76,10 +98,15 @@ def load(path: Path | None = None) -> Config:
     def node(n: dict) -> NodeConfig:
         where = n.get("where", "")
         url = None
+        others: tuple[tuple[str, str], ...] = ()
         if on_server and where == "mac":
             url = f"http://{remote['mac_host']}:{remote['mac_port']}/{n['name']}/mcp"
+            others = tuple(
+                (mac, f"http://{host}:{remote['mac_port']}/{n['name']}/mcp")
+                for mac, host in sorted(remote.get("macs", {}).items())
+            )
         env = {k: os.path.expandvars(v) for k, v in n.get("env", {}).items()}
-        return NodeConfig(n["name"], n["module"], env, where, url)
+        return NodeConfig(n["name"], n["module"], env, where, url, others)
 
     remembered = raw.get("memory", {})
     memory_path = Path(remembered["path"]).expanduser() if remembered.get("path") else None

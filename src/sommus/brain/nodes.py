@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import os
 import sys
@@ -28,6 +29,10 @@ REMOTE_WAIT_SECONDS = 4.0  # how long a tool call waits for an asleep Mac before
 
 
 RECHECK_SECONDS = 60.0  # how often a connected Mac's tool list is looked at again
+
+# Which Mac this request's Mac tools go to: "" = the main Mac (the Air), or a name from [deploy] macs ("pro").
+# Set by Brain.handle from the request's words ("on my Pro") for the length of that one request.
+TARGET_MAC: contextvars.ContextVar[str] = contextvars.ContextVar("target_mac", default="")
 
 
 class RemoteNode:
@@ -134,12 +139,26 @@ def asleep(tool_name: str) -> ToolOutput:
     )
 
 
+def other_mac_asleep(tool_name: str, mac: str) -> ToolOutput:
+    label = MAC_LABELS.get(mac, mac)
+    return ToolOutput.failure(
+        f"{tool_name} was meant for Jashan's {label}, which isn't reachable right now (asleep, lid closed, or "
+        f"`sommus node` isn't running there). Tell him; don't run it on another Mac instead."
+    )
+
+
+MAC_LABELS = {"pro": "MacBook Pro", "air": "MacBook Air"}
+
+
 MAC_DOWN = "I can't reach your MacBook's tools right now. If you're on it, start Sommus live (or sommus node) there."
 
 
 def plain_error(text: str) -> str:
     """A tool error said straight to Jashan (the fast path has no model to reword it): the asleep-Mac message is
     written for the model, so he gets a sentence meant for him instead."""
+    if "isn't reachable right now" in text and "was meant for Jashan's" in text:
+        label = text.split("was meant for Jashan's ", 1)[1].split(",", 1)[0]
+        return f"I can't reach your {label} right now. Is it awake, with sommus node running?"
     if "isn't reachable right now" in text and "MacBook" in text:
         return MAC_DOWN
     if "isn't set up" in text or "Profile > Preferences" in text:
@@ -164,6 +183,7 @@ class NodeHub:
         self._clients: dict[str, Client] = {}
         self._tools: dict[str, NodeTool] = {}
         self._remote: dict[str, RemoteNode] = {}
+        self._other_macs: dict[tuple[str, str], RemoteNode] = {}  # (mac, node) → the same node on another Mac
         self._tasks: list[asyncio.Task] = []
         self._cache_dir = cache_dir or ROOT / "data" / "nodes"
         self.unreachable: dict[str, str] = {}  # node name → why
@@ -209,6 +229,12 @@ class NodeHub:
         self._remote[node.name] = remote
         self._register(node.name, remote.cached_tools())
         self._tasks.append(asyncio.create_task(remote.run(self._register)))
+        for mac, url in node.other_macs:
+            # The same tools, so its list isn't registered: the main Mac's names route here on request.
+            other = RemoteNode(f"{node.name}@{mac}", url, os.environ.get("SOMMUS_NODE_TOKEN", ""),
+                               self._cache_dir / f"{node.name}@{mac}.json")  # fmt: skip
+            self._other_macs[(mac, node.name)] = other
+            self._tasks.append(asyncio.create_task(other.run(lambda _name, _tools: None)))
         if await remote.connected(wait=6.0) is None:
             self.unreachable[node.name] = f"the Mac isn't reachable yet ({remote.error}); it connects when it wakes"
 
@@ -233,6 +259,9 @@ class NodeHub:
             return asleep(tool_name)
         text = "\n".join(b.text for b in result.content if isinstance(b, types.TextContent))
         return ToolOutput([{"type": "text", "text": text}], text, bool(result.is_error))
+
+    def other_macs(self) -> set[str]:
+        return {mac for mac, _ in self._other_macs}
 
     def reachable(self, node: str) -> bool:
         remote = self._remote.get(node)
@@ -283,7 +312,15 @@ class NodeHub:
         found = self._tools.get(tool_name)
         if found is None:
             return ToolOutput.failure(f"Unknown tool '{tool_name}'.")
-        if found.node in self._remote:
+        mac = TARGET_MAC.get()
+        if mac and found.node in self._remote:
+            other = self._other_macs.get((mac, found.node))
+            if other is None:
+                return ToolOutput.failure(f"Sommus doesn't know a Mac called '{mac}' (add it to [deploy] macs).")
+            result = await self._call_remote(other, tool_name, arguments)
+            if result is None:
+                return other_mac_asleep(tool_name, mac)
+        elif found.node in self._remote:
             result = await self._call_remote(self._remote[found.node], tool_name, arguments)
             if result is None:
                 return self._wait_or_fail(found, arguments)

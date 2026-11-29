@@ -210,6 +210,9 @@ server_host = "100.101.226.81"
 api_port = 8780                  # /ask for the iPhone, only on the tailnet
 mac_host = "100.76.57.64"
 mac_port = 8790                  # `sommus node` on the Mac
+# Jashan's other Macs, by name (2026-11-28: the M5 Pro). Each serves the same Mac tools with `sommus node`
+# (SOMMUS_MAC=<name> in its .env, never live mode); a request that names it ("on my Pro") is sent there.
+macs = { pro = "100.118.209.89" }
 telegram = "server"              # only one process may poll the bot; the Mac's sessions leave it to the server
 
 [brief]

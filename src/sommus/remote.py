@@ -74,7 +74,7 @@ def serve(cfg: config.Config, log=print) -> None:
     if len(token) < 32:
         raise SystemExit("SOMMUS_NODE_TOKEN is missing from .env (the server has the same one).")
     settings = config.deploy()
-    host, port = settings["mac_host"], int(settings["mac_port"])
+    host, port = config.own_host(), int(settings["mac_port"])
     app = build_app(cfg, token, host)
     names = ", ".join(n.name for n in mac_nodes(cfg))
     log(f"Serving {names} to the server on {host}:{port} (tailnet only). Keep this window open; Ctrl+C stops it.")
@@ -98,7 +98,7 @@ def serve_in_background(cfg: config.Config):
 
     token = os.environ.get("SOMMUS_NODE_TOKEN", "")
     settings = config.deploy()
-    host, port = settings["mac_host"], int(settings["mac_port"])
+    host, port = config.own_host(), int(settings["mac_port"])
     if len(token) < 32:
         return None, "no SOMMUS_NODE_TOKEN in .env"
     if port_in_use(host, port):
