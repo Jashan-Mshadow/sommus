@@ -169,3 +169,26 @@ def test_each_mac_serves_on_its_own_address(tmp_path, monkeypatch):
     monkeypatch.setenv("SOMMUS_MAC", "mini")
     with pytest.raises(SystemExit):
         config.own_host(path)
+
+
+async def test_voice_tool_calls_go_to_the_mac_his_words_name(tmp_path):
+    """Gemini Live calls get_battery itself; "on my MacBook Pro" in what he said must still send it to the Pro
+    (2026-11-28: three asks in a row read the Air's battery)."""
+    from fakes import FakeModel
+    from fakes import config as test_config
+
+    from sommus.brain.loop import Brain
+    from sommus.brain.store import Store
+
+    air_server, air_ran = laptop("air")
+    pro_server, pro_ran = laptop("pro")
+    async with NodeHub((), Policy()) as hub, Client(air_server) as air, Client(pro_server) as pro:
+        hub._remote["laptop"] = FakeRemote(air)
+        hub._register("laptop", (await air.list_tools()).tools)
+        hub._other_macs[("pro", "laptop")] = FakeRemote(pro)
+        brain = Brain(test_config(tmp_path), hub, Store(tmp_path / "t.db"), client=FakeModel(), voice=True)
+        on_pro = await brain.call_tool("set_volume", {"level": 40}, "set the volume to 40 on my MacBook Pro")
+        on_air = await brain.call_tool("set_volume", {"level": 20}, "set the volume to 20")
+    assert on_pro.text == "pro volume 40" and on_air.text == "air volume 20"
+    assert pro_ran == ["pro 40"] and air_ran == ["air 20"]
+    assert nodes.TARGET_MAC.get() == ""  # nothing leaks into the next request

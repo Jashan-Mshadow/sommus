@@ -915,7 +915,15 @@ class Brain:
         if self.hub.tier(name) is not Tier.READ:
             self._recent = None  # a live-mode action: an earlier answer may be stale now
         turn_id = self._start_turn(f"[{model}] {asked}")
-        result = await self._run_tool(turn_id, name, args, _allow)
+        # Voice: Gemini Live calls the Mac tool itself, so "what's the battery on my MacBook Pro" never passes
+        # through handle(); the words he said pick the Mac here instead (2026-11-28: it read the Air's battery).
+        others = self.hub.other_macs() if hasattr(self.hub, "other_macs") else set()
+        mac = devices.which_mac(asked, others)[0] if others else ""
+        token = nodes_mod.TARGET_MAC.set(mac)
+        try:
+            result = await self._run_tool(turn_id, name, args, _allow)
+        finally:
+            nodes_mod.TARGET_MAC.reset(token)
         self.store.finish_turn(turn_id, result.text, "error" if result.is_error else "ok", model, Usage())
         return result
 
