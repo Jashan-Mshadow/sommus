@@ -143,3 +143,21 @@ def test_archived_notes_come_last_in_a_search(tmp_path, monkeypatch):
     (tmp_path / "Nutrition" / "Labels.md").write_text("Drizzilicious label 90 cal\n")
     hits = vault.search_vault("drizzilicious").splitlines()
     assert hits[1].startswith("Nutrition/Labels.md") and hits[2].startswith("Nutrition/Archive/")
+
+
+def test_ask_vault_finds_the_section_that_answers_a_differently_worded_question():
+    from sommus.nodes.vault.server import rank_sections
+
+    sections = [
+        (
+            "Portfolio/Projects/Idea — Smart Glasses.md",
+            "Decision",
+            "Decided: start with a camera and mic feeding the brain.",
+        ),
+        ("Courses/MATH 115.md", "Final", "The final exam is Thursday Dec 10 at 9 AM."),
+        ("Nutrition/Hub.md", "Protein", "Aim for 140 g of protein a day."),
+    ]
+    best = rank_sections("what did I decide about the glasses?", sections, 2)
+    assert best[0][1] == "Portfolio/Projects/Idea — Smart Glasses.md"
+    assert rank_sections("when is my math 115 final", sections, 1)[0][1] == "Courses/MATH 115.md"
+    assert rank_sections("the of and", sections) == []  # only stop words: nothing to rank

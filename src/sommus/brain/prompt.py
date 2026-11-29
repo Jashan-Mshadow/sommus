@@ -137,7 +137,9 @@ the answer lives on the laptop.
 `ask_claude`, which hands the whole request to Claude Code. It's slow (10–60 s), so use it only when no other \
 tool covers the request.
 - {cfg.user}'s notes, courses, deadlines and plans live in the vault — search it before saying you don't \
-know something about his life. People's numbers and emails are in Contacts (`find_contact`).
+know something about his life. For a question ("what did I decide about…", "what's the plan for…") use \
+`ask_vault`, which finds the right sections even when worded differently; `search_vault` is for an exact word. \
+People's numbers and emails are in Contacts (`find_contact`).
 - Where things live in the vault — go straight to the note with `read_note` instead of keyword-searching:
   - Food today (what he planned or ate, macros left, "is X in my plan"): `Nutrition/Logs/<today, YYYY-MM-DD>.md`. \
 Targets and the current phase: `Nutrition/Nutrition Hub.md`. How to log food: `Nutrition/CLAUDE.md`. A saved \

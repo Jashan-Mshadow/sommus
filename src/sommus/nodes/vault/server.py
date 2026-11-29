@@ -143,6 +143,96 @@ def _all_words(query: str, words: list[str], limit: int) -> str:
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 
 
+_STOP = set(
+    "a an and are as at be but by did do does for from had has have how i if in is it its me my of on or our so "
+    "that the their them then there these they this to was we were what when where which who why will with you "
+    "your about any can could should would just also than into been being".split()
+)
+
+
+def _stem(word: str) -> str:
+    """Rough English stemming, enough that "decided" meets "decide" and "glasses" meets "glass"."""
+    for end in ("ing", "edly", "ed", "es", "s", "ly"):
+        if len(word) > len(end) + 2 and word.endswith(end):
+            return word[: -len(end)]
+    return word
+
+
+def _terms(text: str) -> list[str]:
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", text.casefold()) if w not in _STOP and len(w) > 1]
+
+
+def _sections() -> list[tuple[str, str, str]]:
+    """(note path, heading trail, text) for every section of every note: what ask_vault ranks."""
+    found = []
+    for note in _notes():
+        try:
+            lines = note.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        rel = str(note.relative_to(VAULT))
+        heads = _headings(lines)
+        starts = [0] + [i for i, _, _ in heads] + [len(lines)]
+        titles = [""] + [t for _, _, t in heads]
+        for k in range(len(starts) - 1):
+            body = "\n".join(lines[starts[k] : starts[k + 1]]).strip()
+            if body:
+                found.append((rel, titles[k], body))
+    return found
+
+
+def rank_sections(
+    question: str, sections: list[tuple[str, str, str]], top: int = 5
+) -> list[tuple[float, str, str, str]]:
+    """BM25 over sections, with the note's name and the heading counted extra: the parts of his notes that answer
+    a question best, even when it's worded differently from the note."""
+    import math
+    from collections import Counter
+
+    wanted = list(dict.fromkeys(_terms(question)))
+    if not wanted or not sections:
+        return []
+    docs = [Counter(_terms(f"{path} {title} {title} {body}")) for path, title, body in sections]
+    lengths = [sum(d.values()) for d in docs]
+    average = sum(lengths) / len(lengths) or 1
+    n = len(docs)
+    df = {t: sum(1 for d in docs if t in d) for t in wanted}
+    scored = []
+    for (path, title, body), d, length in zip(sections, docs, lengths, strict=True):
+        score = 0.0
+        for t in wanted:
+            if t in d:
+                idf = math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
+                score += idf * d[t] * 2.2 / (d[t] + 1.2 * (0.25 + 0.75 * length / average))
+        if score > 0:
+            scored.append((score, path, title, body))
+    scored.sort(key=lambda r: r[0], reverse=True)
+    return scored[:top]
+
+
+@tool(READ)
+def ask_vault(question: str, sections: int = 5) -> str:
+    """Find the parts of Jashan's notes that answer a question, even when worded differently ("what did I decide
+    about the glasses?", "when is my MATH 115 final?", "what's the plan for the voice satellite?"). Returns the best
+    matching sections with their text; answer from them and say which note it came from. Prefer this over
+    search_vault for questions; search_vault is for an exact word or phrase.
+
+    Args:
+        question: His question, in his words.
+        sections: How many sections to return (default 5).
+    """
+    if not VAULT.is_dir():
+        raise VaultError(f"The vault isn't at {VAULT}.")
+    best = rank_sections(question, _sections(), max(1, min(sections, 10)))
+    if not best:
+        return f"Nothing in the vault matches '{question}'."
+    parts = []
+    for _score, path, title, body in best:
+        text = body if len(body) <= 900 else body[:900] + " …"
+        parts.append(f"## {path}" + (f" › {title}" if title else "") + f"\n{text}")
+    return "\n\n".join(parts)
+
+
 def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
     """(line index, level, title) for every Markdown heading outside code fences."""
     found, fenced = [], False
