@@ -773,7 +773,8 @@ def say_battery(raw: str) -> str:
     percent = re.search(r"(\d+)%", raw)
     if not percent:
         return raw
-    level = f"You're at {percent.group(1)}%"
+    named = re.match(r"(MacBook (?:Air|Pro)|Mac mini|Mac Studio|iMac): ", raw)
+    level = f"Your {named.group(1)} is at {percent.group(1)}%" if named else f"You're at {percent.group(1)}%"
     if "discharging" not in raw and "charging" in raw:
         return f"{level} and charging."
     if "charged" in raw:
@@ -988,3 +989,42 @@ def when_is(query: str, today: date | None = None) -> str:
         raise LookupError(query)
     day, name = found
     return f"{name.replace(' (India)', '')} is {_say_day(day, today)}."
+
+
+# "16,000 USD in CAD" cost $0.077 on Sonnet (2026-11-26). Free ECB rates from Frankfurter instead; any failure falls
+# through to the model.
+CURRENCIES = {
+    "usd": "USD", "dollars": "USD", "us dollars": "USD", "cad": "CAD", "canadian dollars": "CAD", "eur": "EUR",
+    "euros": "EUR", "euro": "EUR", "gbp": "GBP", "pounds": "GBP", "inr": "INR", "rupees": "INR", "jpy": "JPY",
+    "yen": "JPY", "aud": "AUD", "cny": "CNY", "yuan": "CNY", "mxn": "MXN", "chf": "CHF",
+}  # fmt: skip
+_CUR = "|".join(sorted((re.escape(c) for c in CURRENCIES), key=len, reverse=True))
+CURRENCY = re.compile(
+    rf"^\s*(?:what(?:'s| is)\s+|how much is\s+|convert\s+)?[$€£₹]?\s*(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*({_CUR})\s+"
+    rf"(?:in|to|into)\s+({_CUR})\s*\??\s*$",
+    re.IGNORECASE,
+)
+
+
+def currency(text: str, fetch=None) -> Match | None:
+    found = CURRENCY.match(text)
+    if not found:
+        return None
+    amount = float(found[1].replace(",", "")) * (1000 if found[2] else 1)
+    source, target = CURRENCIES[found[3].lower()], CURRENCIES[found[4].lower()]
+    if source == target:
+        return None
+
+    def convert() -> str:
+        rate = (fetch or _rate)(source, target)
+        return f"{amount:,.2f} {source} is about {amount * rate:,.2f} {target} (rate {rate:.4f})."
+
+    return Match("currency", local=convert)
+
+
+def _rate(source: str, target: str) -> float:
+    import httpx2
+
+    reply = httpx2.get(f"https://api.frankfurter.dev/v1/latest?base={source}&symbols={target}", timeout=5)
+    reply.raise_for_status()
+    return float(reply.json()["rates"][target])

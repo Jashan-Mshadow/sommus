@@ -219,6 +219,20 @@ FOLLOW_SECONDS = 180  # "a bit more" continues the level changed within this lon
 IMAGES_KEPT = 1  # screenshots are ~1,200 tokens each and pile up fast in a browser task
 
 
+def project_note(path: str) -> bool:
+    """A note under Portfolio/Projects/ (no climbing out with "..")."""
+    clean = path.strip().lstrip("/")
+    return clean.startswith("Portfolio/Projects/") and ".." not in clean.split("/")
+
+
+SUPPLEMENT_QUESTION = re.compile(
+    r"\b(?:have|did)\s+i\s+(?:logged|log|taken|take|had)\b.*\b(?:supplements?|creatine|magnesium|multivitamin|"
+    r"vitamins?|gumm(?:y|ies)|fish\s+oil)\b"
+    r"|\bwhat\s+(?:supplements?\s+)?(?:have|did)\s+i\s+(?:taken|take|had|logged)\b.*\btoday\b",
+    re.IGNORECASE,
+)
+
+
 async def _allow(name: str, args: dict[str, Any]) -> bool:
     return True  # full permission (Jashan's choice); the PIN gate and the outside-content rule still apply
 
@@ -376,6 +390,7 @@ class Brain:
             self._supplement_report(text)
             or self._cost_question(text)
             or self._status_question(text)
+            or fastpath.currency(text)  # "16,000 USD in CAD": free rates, not a model call
             or wakeup.match(text)
             or scenes.fast_match(text)  # "goodnight", "run study mode", "what scenes do I have"
             or fastpath.match(
@@ -680,6 +695,10 @@ class Brain:
         with contextlib.suppress(Exception):
             slots = config_module.section("supplements").get("slots", [])
             scheduled = [item for slot in slots for item in slot.get("items", [])]
+            if SUPPLEMENT_QUESTION.search(text):  # "have I logged my supplements today?": $0.07 on Sonnet, 2026-11-27
+                return fastpath.Match(
+                    "supplements", "supplements_today", {"scheduled": ", ".join(scheduled)}, phrase=lambda r: r
+                )
             found = supplements.parse_report(text, scheduled)
             if found:
                 return fastpath.Match(
@@ -931,8 +950,15 @@ class Brain:
         self.store.finish_turn(turn_id, result.text, "error" if result.is_error else "ok", model, Usage())
         return result
 
+    def _needs_pin(self, name: str, args: dict[str, Any]) -> bool:
+        """The PIN, except for adding lines to his project notes (Portfolio/Projects/): backlog ideas and plans, not
+        personal data. It interrupted three plain "add this to the Sommus backlog" asks on 2026-11-26."""
+        if name == "append_to_note" and project_note(str(args.get("path", ""))):
+            return False
+        return self.gate.needs_pin(name)
+
     async def _run_tool(self, turn_id: int, name: str, input: dict[str, Any], confirm: ConfirmFn) -> ToolResult:
-        if self.gate.needs_pin(name) and self.gate.settle is not None:
+        if self._needs_pin(name, input) and self.gate.settle is not None:
             # Live mode: Gemini can call a tool before the Mac has finished checking whose voice asked. Without
             # this wait, his own voice (0.64, a match) hit the PIN lock first (2026-10-06).
             with contextlib.suppress(Exception):
@@ -952,7 +978,7 @@ class Brain:
             )
         elif (reason := self._outside_says(name)) is not None:
             output, is_error, decision = reason, True, "blocked"
-        elif self.gate.needs_pin(name):
+        elif self._needs_pin(name, input):
             output, is_error, decision = self.gate.locked_message(self.cfg.user), True, "needs_pin"
             if self.gate.pin_set:
                 self.gate.pending = self._asked

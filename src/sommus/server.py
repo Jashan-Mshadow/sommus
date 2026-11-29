@@ -833,6 +833,11 @@ class Server:
             self._greeting_done(today)
             return
         why = self.herald.outcome
+        if why == "muted" and self.state.get("brief") == today:
+            # The 07:00 brief already listed the day on Telegram; a second message with the same classes was
+            # noise (2026-11-27). Spoken is the only reason the greeting exists.
+            self._greeting_done(today, "muted, and the brief already went to Telegram")
+            return
         if why == "muted" and not greeting.get("muted"):
             greeting["muted"] = True
             await self.tell(line)

@@ -279,7 +279,7 @@ class NodeHub:
                 continue
             text = "\n".join(b.text for b in result.content if isinstance(b, types.TextContent)) or "(no output)"
             failed += bool(result.is_error)
-            lines.append(f"{label}: {text}")
+            lines.append(text if text.startswith(f"{label}:") else f"{label}: {text}")  # get_battery names itself
         text = "\n".join(lines)
         return ToolOutput([{"type": "text", "text": text}], text, failed == len(targets))
 

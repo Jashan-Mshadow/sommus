@@ -17,7 +17,7 @@ web_search = false
 core_tools = [
     "get_battery", "get_volume", "set_volume", "set_mute", "set_brightness", "list_apps", "open_app", "use_mac",
     "quit_app", "open_url", "media_control", "notify", "set_reminder", "create_reminder", "find_contact", "send_message",
-    "send_email", "search_email", "ask_vault", "search_vault", "read_note", "add_todo", "complete_todo", "web_search", "ask_claude",
+    "send_email", "search_email", "ask_vault", "search_vault", "read_note", "todays_log", "supplements_today", "add_todo", "complete_todo", "web_search", "ask_claude",
     # quick spoken requests: deferred, each first cost a tool search (~2 s before the tool ran)
     "get_now_playing", "get_brightness", "look_at_screen", "lock_screen", "sleep_display", "get_wifi", "list_browser_tabs",
     "close_browser_tabs", "focus_browser_tab",
@@ -294,7 +294,7 @@ max_clips = 200
 # Tell him on Telegram once if the Mac side (live mode, Mac controls, Bluetooth plug) has been unreachable this long,
 # but only between these hours (a closed lid overnight is normal). He also gets one message when it comes back.
 # "How's Sommus doing?" (spoken or typed) and /status on Telegram give the same picture for free.
-mac_alert_minutes = 30
+mac_alert_minutes = 5             # was 30: voice sat dead ~57 min on 2026-11-27, told late
 alert_from_hour = 10
 alert_until_hour = 23
 

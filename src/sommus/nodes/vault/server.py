@@ -269,6 +269,13 @@ def _section(path: str, text: str, section: str) -> str:
     heads = _headings(lines)
     wanted = section.casefold().strip()
     matches = [h for h in heads if wanted in h[2].casefold()]
+    if not matches and heads:
+        # The model guesses headings ("Feature ideas / backlog", "voice recognition"): 4 misses in one evening
+        # (2026-11-26), each a wasted call. Take the heading sharing the most words, if it shares any.
+        words = set(_terms(section))
+        best = max(heads, key=lambda h: (len(words & set(_terms(h[2]))), -h[0]))
+        if words & set(_terms(best[2])):
+            matches = [best]
     if not matches:
         titles = ", ".join(title for _, _, title in heads[:40])
         raise VaultError(f"No heading in {path} contains '{section}'. Headings: {titles}")
@@ -333,7 +340,11 @@ def append_to_note(path: str, text: str) -> str:
         if existing and not existing.endswith("\n"):
             f.write("\n")
         f.write(text.rstrip() + "\n")
-    return f"Added {len(text.splitlines())} line(s) to {path}."
+    # Read it back before saying so: Sommus once said "added and committed" about lines that weren't there
+    # (2026-11-26). Only a result that says "verified" means the note holds the text.
+    if text.rstrip() not in note.read_text():
+        raise VaultError(f"Wrote to {path}, but the text isn't there when read back. Nothing was saved.")
+    return f"Added {len(text.splitlines())} line(s) to {path} (verified: the note now holds them)."
 
 
 @tool(REVERSIBLE)
@@ -369,6 +380,42 @@ def log_supplements(items: str, note: str = "via Sommus", scheduled: str = "") -
         left = supplements.missing([part for part in scheduled.split(",") if part.strip()], already | set(fresh))
         said += f" Still to take today: {supplements.say_names(left)}." if left else " That's everything for today."
     return said
+
+
+@tool(READ)
+def supplements_today(scheduled: str = "") -> str:
+    """What Jashan has logged taking today in Nutrition/Supplement Log.md, and what's still to take. For "have I
+    logged my supplements?", "what have I taken today?", "did I take my creatine?".
+
+    Args:
+        scheduled: Comma-separated items expected today (optional), so the answer can say what's left.
+    """
+    path = _resolve(SUPPLEMENT_LOG)
+    if not path.exists():
+        raise VaultError(f"{SUPPLEMENT_LOG} doesn't exist in the vault.")
+    taken = supplements.taken_on(path.read_text(), datetime.now().date())
+    said = f"Logged today: {supplements.say_names(sorted(taken))}." if taken else "Nothing logged today yet."
+    if scheduled.strip():
+        left = supplements.missing([part for part in scheduled.split(",") if part.strip()], taken)
+        said += f" Still to take: {supplements.say_names(left)}." if left else " That's everything for today."
+    return said
+
+
+@tool(READ)
+def todays_log(day: str = "", last: int = 40) -> str:
+    """What Sommus did today (or on `day`): each request, the tools it ran, and its reply, from the vault's daily
+    Sommus Log. For "what did we talk about today?", "what did I ask you earlier?", "did you already add that?".
+
+    Args:
+        day: YYYY-MM-DD (default today).
+        last: How many of the most recent lines to return (default 40).
+    """
+    when = day.strip() or datetime.now().date().isoformat()
+    path = _resolve(f"Sommus Log/{when}.md")
+    if not path.exists():
+        return f"No Sommus log for {when} yet."
+    lines = [line for line in path.read_text().splitlines() if line.strip()]
+    return "\n".join(lines[-max(5, min(last, 200)) :])
 
 
 @tool(REVERSIBLE)

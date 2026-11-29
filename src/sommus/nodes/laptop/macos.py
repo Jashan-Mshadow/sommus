@@ -253,6 +253,16 @@ def _display_services():
     return lib, ctypes
 
 
+def mac_name() -> str:
+    """ "MacBook Air" / "MacBook Pro" from the computer's name ("Jashandeep's MacBook Air (2)"), else the name."""
+    try:
+        name = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return "MacBook"
+    found = re.search(r"MacBook (?:Air|Pro)|Mac mini|Mac Studio|iMac", name)
+    return found.group(0) if found else (name.strip() or "MacBook")
+
+
 def built_in_display() -> int:
     """The id of the Mac's own screen while it's on. Display id 1 was assumed before, and with the Air's lid closed
     on the desk monitor "Brightness 50%." was reported while nothing changed (2026-11-28)."""

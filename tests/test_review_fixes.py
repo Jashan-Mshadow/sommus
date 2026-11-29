@@ -1,0 +1,96 @@
+"""Fixes from the nightly reviews of 2026-11-26 to 11-28."""
+
+from datetime import datetime
+
+import pytest
+
+from sommus.brain.fastpath import say_battery
+from sommus.brain.loop import SUPPLEMENT_QUESTION, project_note
+
+
+@pytest.mark.parametrize(
+    ("path", "free"),
+    [
+        ("Portfolio/Projects/Sommus — Future Plans.md", True),
+        ("Portfolio/Projects/Idea — Smart Glasses.md", True),
+        ("Portfolio/Projects/../../Nutrition/Hub.md", False),  # no climbing out
+        ("Nutrition/Supplement Log.md", False),
+        ("TODO.md", False),
+    ],
+)
+def test_adding_to_a_project_note_needs_no_pin(path, free):
+    assert project_note(path) is free
+
+
+@pytest.mark.parametrize(
+    ("text", "asks"),
+    [
+        ("Have I logged any of my supplements today?", True),
+        ("did I take my creatine", True),
+        ("what have I taken today", True),
+        ("I took my creatine", False),  # a report, logged by parse_report instead
+        ("did I take out the trash", False),
+    ],
+)
+def test_the_supplement_question_is_answered_for_free(text, asks):
+    assert bool(SUPPLEMENT_QUESTION.search(text)) is asks
+
+
+def test_battery_answers_say_which_mac():
+    named = "MacBook Pro: 83%, discharging, 12:24 remaining"
+    assert say_battery(named) == "Your MacBook Pro is at 83%, about 12 hours left."
+    assert say_battery("63%, discharging, 5:08 remaining") == "You're at 63%, about 5 hours left."
+
+
+def test_a_class_word_is_never_said_twice():
+    from sommus import brief
+    from sommus.brain import campus
+
+    session = campus.Session("GENE 119", "seminar", datetime(2026, 11, 27, 9, 30), datetime(2026, 11, 27, 10, 20), "")
+    assert brief.subject(session, {"GENE 119": "engineering seminar"}) == "engineering seminar"
+
+
+def test_read_note_finds_the_closest_heading_and_append_verifies(tmp_path, monkeypatch):
+    from sommus.nodes.vault import server as vault
+
+    monkeypatch.setattr(vault, "VAULT", tmp_path)
+    note = tmp_path / "Portfolio/Projects/Sommus — Future Plans.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# Plans\n\n## 7. Feature ideas / backlog\n\n- terminal control\n\n## 8. Done\n\n- lamp\n")
+    assert "terminal control" in vault._section("x", note.read_text(), "Feature ideas")
+    assert "terminal control" in vault._section("x", note.read_text(), "feature backlog ideas")
+    with pytest.raises(Exception, match="No heading"):
+        vault._section("x", note.read_text(), "weather")
+    said = vault.append_to_note("Portfolio/Projects/Sommus — Future Plans.md", "- room cameras")
+    assert "verified" in said and note.read_text().endswith("- room cameras\n")
+
+
+def test_todays_log_reads_the_days_sommus_log(tmp_path, monkeypatch):
+    from sommus.nodes.vault import server as vault
+
+    monkeypatch.setattr(vault, "VAULT", tmp_path)
+    (tmp_path / "Sommus Log").mkdir()
+    (tmp_path / "Sommus Log/2026-11-28.md").write_text("# Log\n\n- 21:50 asked: battery on my pro\n")
+    assert "battery on my pro" in vault.todays_log("2026-11-28")
+    assert vault.todays_log("2026-11-01") == "No Sommus log for 2026-11-01 yet."
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("16,000 USD in CAD", "16,000.00 USD is about 22,400.00 CAD (rate 1.4000)."),
+        ("what's 50 euros in canadian dollars?", "50.00 EUR is about 70.00 CAD (rate 1.4000)."),
+        ("convert 2k usd to cad", "2,000.00 USD is about 2,800.00 CAD (rate 1.4000)."),
+    ],
+)
+def test_currency_conversions_are_free(text, said):
+    from sommus.brain import fastpath
+
+    assert fastpath.currency(text, fetch=lambda a, b: 1.4).local() == said
+
+
+@pytest.mark.parametrize("text", ["how much is a usd worth", "10 usd in usd", "send 20 dollars to Didi"])
+def test_currency_leaves_other_requests_alone(text):
+    from sommus.brain import fastpath
+
+    assert fastpath.currency(text) is None

@@ -215,6 +215,8 @@ def subject(session: campus.Session, say_as: dict[str, str]) -> str:
     from sommus.interfaces.voice import say_courses
 
     said = say_courses(session.label, say_as)
+    # "GENE 119 seminar" with GENE 119 said as "engineering seminar" came out "engineering seminar seminar".
+    said = re.sub(r"\b(\w+)\s+\1\b", r"\1", said, flags=re.IGNORECASE)
     return re.sub(r"\s+lecture$", "", said) if said != session.label else said
 
 

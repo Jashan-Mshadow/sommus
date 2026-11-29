@@ -188,8 +188,9 @@ class Gate:
         if not self.pin_set:
             return f"Locked: personal actions need a PIN, and none is set yet. Tell {user} to run `sommus pin`."
         return (
-            f"Locked: this is a personal action and needs {user}'s PIN. Ask him for it in a few words and stop — "
-            "don't try another tool for the same thing. Once he gives it, the request runs by itself."
+            f"Locked: this is a personal action and needs {user}'s PIN. In one short sentence, say what you'll do "
+            "once he gives it (\"Give me your PIN and I'll search your email for it.\") and stop — don't try another "
+            "tool for the same thing, and don't narrate what you tried. Once he gives it, the request runs by itself."
         )
 
     def lock(self) -> None:

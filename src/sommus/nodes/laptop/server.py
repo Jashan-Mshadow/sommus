@@ -74,8 +74,9 @@ def _describe_volume(state: macos.VolumeState) -> str:
 
 @tool(READ)
 def get_battery() -> str:
-    """Get the MacBook's battery percentage, charging state, and time remaining."""
-    return macos.battery()
+    """Get the MacBook's battery percentage, charging state, and time remaining. The answer starts with which Mac
+    it is ("MacBook Air: ...") since Jashan has two (2026-11-28: 100% and 83% read like a contradiction)."""
+    return f"{macos.mac_name()}: {macos.battery()}"
 
 
 @tool(READ)
@@ -307,13 +308,17 @@ def _focus_for_typing(app: str) -> None:
 
 
 @tool(REVERSIBLE)
-def press_keys(combo: str, app: str = "") -> str:
+def press_keys(combo: str = "", app: str = "", keys: str = "") -> str:
     """Send a keyboard shortcut to an app — for actions with no dedicated tool.
 
     Args:
         combo: Keys joined by "+", e.g. "cmd+s", "cmd+shift+t", "cmd+w", "escape", "left".
         app: App to bring to the front first, e.g. "Google Chrome". Recommended.
+        keys: Same as combo (the model sometimes calls it that: a failed call on 2026-11-28).
     """
+    combo = combo or keys
+    if not combo:
+        raise macos.ActionError('Say which keys, e.g. combo="cmd+a".')
     _focus_for_typing(app)
     return f"Pressed {macos.press_keys(combo)}."
 
