@@ -61,6 +61,7 @@ async def test_the_alarm_is_queued_with_a_24_hour_time_and_said_honestly():
         said = await client.call_tool("phone_alarm", {"time_24h": "1:05 PM", "day": "2026-10-08"})
     assert said.content[0].text == "Setting an alarm on your phone for 1:05 PM."
     assert phone.action == {"action": "alarm", "time": "13:05", "at": "2026-10-08T13:05-04:00", "label": "Sommus"}
+    assert phone.actions == [phone.action]  # the Version 2 Shortcut loops over `actions` (it never saw alarms)
 
 
 async def test_away_from_the_iphone_it_says_no_alarm_was_set_and_offers_a_wake_up():

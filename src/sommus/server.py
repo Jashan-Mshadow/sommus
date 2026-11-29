@@ -93,6 +93,8 @@ class Phone:
             "at": when.isoformat(timespec="minutes"),
             "label": label.strip() or "Sommus",
         }
+        # Also in the list the Version 2 Shortcut loops over: only `action` held it, so the loop never saw an alarm.
+        self.actions.append(self.action)
         self._note("sent")
         return True
 
