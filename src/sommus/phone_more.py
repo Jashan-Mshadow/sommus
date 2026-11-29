@@ -24,7 +24,7 @@ VOCABULARY: dict[str, tuple[str, ...]] = {
     "music": ("control", "what"),
     "focus_on": ("mode",),
     "focus_off": ("mode",),
-    "open_app": ("app",),
+    "open_app": ("app", "url"),
     "open_url": ("url",),
     "timer": ("seconds", "minutes", "label"),
     "volume": ("level", "fraction"),
@@ -32,6 +32,21 @@ VOCABULARY: dict[str, tuple[str, ...]] = {
     "navigate": ("to", "mode", "url"),
     "shortcut": ("name", "input"),
 }
+
+# "Open TikTok": the Shortcut's Open App step can't reliably take an app name from Sommus, but Open URLs can take a
+# link, so open_app comes with the app's link. Lower-case app name -> link.
+APP_LINKS = {
+    "tiktok": "tiktok://", "instagram": "instagram://", "snapchat": "snapchat://", "youtube": "youtube://",
+    "spotify": "spotify:", "apple music": "music://", "music": "music://", "whatsapp": "whatsapp://",
+    "discord": "discord://", "x": "twitter://", "twitter": "twitter://", "reddit": "reddit://",
+    "netflix": "nflx://", "maps": "maps://", "google maps": "comgooglemaps://", "messages": "sms:",
+    "mail": "message://", "gmail": "googlegmail://", "notes": "mobilenotes://", "calendar": "calshow://",
+    "photos": "photos-redirect://", "camera": "camera://", "settings": "App-prefs:", "clock": "clock-alarm://",
+    "safari": "x-web-search://", "chrome": "googlechrome://", "notion": "notion://", "linkedin": "linkedin://",
+    "facetime": "facetime://", "telegram": "tg://", "uber": "uber://", "shortcuts": "shortcuts://",
+    "app store": "itms-apps://", "podcasts": "podcasts://", "obsidian": "obsidian://", "claude": "claude://",
+    "chatgpt": "chatgpt://", "duolingo": "duolingo://", "teams": "msteams://", "zoom": "zoomus://",
+}  # fmt: skip
 
 MAPS_MODES = {"driving": "d", "drive": "d", "car": "d", "walking": "w", "walk": "w", "transit": "r", "bus": "r"}
 BLOCKED_SCHEMES = ("javascript:", "data:", "file:")
@@ -72,7 +87,10 @@ def register(server, queue: Callable[[dict[str, Any], str], str], quick) -> None
             return queue({"action": "open_url", "url": url}, "Opening that on your phone.")
         if not app:
             return "Which app?"
-        return queue({"action": "open_app", "app": app}, f"Opening {app} on your phone.")
+        link = APP_LINKS.get(app.casefold().removesuffix(" app").strip())
+        if not link:
+            return f"I don't have a link to open {app} on your phone yet. Say its link with url= if you know it."
+        return queue({"action": "open_app", "app": app, "url": link}, f"Opening {app} on your phone.")
 
     @server.tool(annotations=quick, structured_output=False)
     def phone_timer(minutes: float = 0, seconds: int = 0, label: str = "") -> str:

@@ -124,7 +124,7 @@ async def test_ask_returns_actions_additively(tmp_path):
         old = await server.ask("flashlight and open maps")
         plain = await server.ask("thanks")
     assert new["action"] == "flashlight_on"
-    assert new["actions"] == [{"action": "flashlight_on"}, {"action": "open_app", "app": "Maps"}]
+    assert new["actions"] == [{"action": "flashlight_on"}, {"action": "open_app", "app": "Maps", "url": "maps://"}]
     assert old["action"] == "flashlight_on" and old["actions"] == [{"action": "flashlight_on"}]
     assert plain["action"] == "" and plain["actions"] == [] and phone.many is False
 
@@ -224,3 +224,10 @@ async def test_set_a_timer_on_the_action_button_is_a_phone_timer_for_free(tmp_pa
     assert answer["actions"] == [{"action": "timer", "seconds": 600, "minutes": 10.0, "label": ""}]
     assert answer["reply"] == "Timer on your phone for 10 minutes."
     assert telegram.startswith("Timer set for 10 min")  # from Telegram: the server's reminder, as before
+
+
+def test_open_app_on_the_phone_sends_the_apps_link():
+    """The Shortcut opens apps with Open URLs, which takes a link reliably (Open App can't take a name)."""
+    from sommus.phone_more import APP_LINKS
+
+    assert APP_LINKS["tiktok"] == "tiktok://" and APP_LINKS["spotify"] == "spotify:"

@@ -7,6 +7,20 @@ tailnet can reach `/ask`, and the server checks each caller with `tailscale whoi
 
 Needs: the Tailscale app on the iPhone, signed in, VPN on.
 
+## Install the ready-made Shortcut (recommended, 2 minutes)
+
+`uv run --no-sync python -I scripts/build-iphone-shortcut.py` writes the whole Version 2 Shortcut below as a signed
+file, `data/Sommus.shortcut` (hand-building it went wrong: the playlist and alarm branches never ran). AirDrop it to
+the iPhone → **Add Shortcut** (replace the old one, or delete the old *Sommus* first) → **Settings → Action Button →
+Shortcut → Sommus**. On the first run, allow it to connect to the server, use the microphone, and send messages.
+
+Check once after installing (the file can't be tested on a phone before you open it): open the Shortcut and look at
+**Create Alarm** (Time should be *Dates*, Label should be *Label*), **Set Focus** (Sleep / Do Not Disturb) and **Get
+Playlist** (should be the *What* variable). If one shows an empty field, tap it and pick that variable.
+
+Opening apps uses links (`tiktok://`, `spotify:`): the server sends one for each app in
+`phone_more.APP_LINKS`; add an app there if "open X" says it has no link.
+
 ## Build the Shortcut (about 10 minutes)
 
 Shortcuts app → **+** → name it **Sommus**. Add these actions in order (search for each name):
