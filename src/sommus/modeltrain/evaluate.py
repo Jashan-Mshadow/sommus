@@ -13,10 +13,11 @@ The baseline "always escalate" is scored the same way, so a model has to beat it
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
-from sommus.modeltrain import common
+from sommus.modeltrain import common, schemas
 
 WRONG_ACTION = -2.0
 Predict = Callable[[str], dict]
@@ -84,6 +85,25 @@ def evaluate(examples: list[dict], predict: Predict) -> dict:
     }
 
 
+_FOLLOW_UP = re.compile(r"\b(it|that|this|again|those|them|back)\b", re.I)
+
+
+def guard(request: str, predicted: dict, tools: dict[str, dict] | None) -> dict:
+    """What the router would actually do with the small model's answer. Night 1 (2026-11-28) lost most of its real
+    score to made-up tools (`get_network`, `list_files`, `retry`) and to short follow-ups it can't see the start of
+    ("try again", "turn it back on"): each wrong action costs -2. So: a call to a tool or argument that doesn't
+    exist, or a short request that leans on the one before it, goes to Claude."""
+    if predicted.get("escalate") or not predicted.get("calls"):
+        return {"escalate": True}
+    if len(request.split()) <= 5 and _FOLLOW_UP.search(request):
+        return {"escalate": True}
+    if tools:
+        for call in predicted["calls"]:
+            if schemas.validate_call(call, tools) is not None:
+                return {"escalate": True}
+    return predicted
+
+
 def always_escalate(_request: str) -> dict:
     return {"escalate": True}
 
@@ -98,7 +118,7 @@ def run_all(real_test: list[dict], synthetic_test: list[dict], model: Predict | 
     return out
 
 
-def load_mlx_model(base_model: str, adapter: str) -> Predict:  # pragma: no cover - needs mlx-lm and a trained adapter
+def load_mlx_model(base_model: str, adapter: str, tools: dict[str, dict] | None = None) -> Predict:  # pragma: no cover
     """The trained model as a predict function. Lazy imports: this machine may not have mlx-lm at all."""
     import json
 
@@ -114,8 +134,8 @@ def load_mlx_model(base_model: str, adapter: str) -> Predict:  # pragma: no cove
         text = generate(model, tokenizer, prompt=prompt, max_tokens=200)
         try:
             found = json.loads(text[text.index("{") : text.rindex("}") + 1])
-            return found if isinstance(found, dict) else {"escalate": True}
         except ValueError:
             return {"escalate": True}  # unreadable output is treated as "I don't know"
+        return guard(request, found, tools) if isinstance(found, dict) else {"escalate": True}
 
     return predict

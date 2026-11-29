@@ -193,7 +193,8 @@ def run(
         try:
             candidate = model
             if candidate is None and manifest["last_adapter"] and train.hardware_problem(cfg["min_memory_gb"]) is None:
-                candidate = evaluate.load_mlx_model(cfg["base_model"], manifest["last_adapter"])
+                known = schemas.load_tools(data / "nodes")
+                candidate = evaluate.load_mlx_model(cfg["base_model"], manifest["last_adapter"], known)
             evaluation = evaluate.run_all(sets["real_test"], sets["synthetic_test"], candidate)
             base = evaluation["baseline"]["real"]
             what = "candidate model scored" if candidate else "no trained model, baseline (always escalate) only"

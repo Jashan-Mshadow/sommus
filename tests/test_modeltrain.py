@@ -499,3 +499,25 @@ def test_a_train_only_run_skips_export_and_synthetic_and_uses_the_copied_data(tm
     assert any("train-only run" in line for line in night.log)
     assert (vault / "Portfolio/Projects/Sommus Model Training (Mac).md").exists()
     assert not (vault / "Portfolio/Projects/Sommus Model Progress.md").exists()  # the server's note is left alone
+
+
+def test_the_router_guard_hands_made_up_tools_and_blind_follow_ups_to_claude():
+    """Night 1 lost its real score to `get_network`, `retry` and "turn it back on" guessed without context."""
+    from sommus.modeltrain.evaluate import guard
+
+    tools = {
+        "get_wifi": {"description": "", "schema": {"type": "object", "properties": {}}},
+        "media_control": {
+            "description": "",
+            "schema": {"type": "object", "properties": {"action": {"type": "string"}}, "required": ["action"]},
+        },
+    }
+    made_up = {"calls": [{"tool": "get_network", "args": {}}]}
+    assert guard("which network am i on", made_up, tools) == {"escalate": True}
+    bad_arg = {"calls": [{"tool": "media_control", "args": {"volume": 3}}]}
+    assert guard("pause the music", bad_arg, tools) == {"escalate": True}
+    blind = {"calls": [{"tool": "media_control", "args": {"action": "play"}}]}
+    assert guard("Turn it back on", blind, tools) == {"escalate": True}
+    good = {"calls": [{"tool": "media_control", "args": {"action": "pause"}}]}
+    assert guard("pause the music", good, tools) == good
+    assert guard("anything", {"escalate": True}, tools) == {"escalate": True}
