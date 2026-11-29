@@ -261,7 +261,7 @@ slots = [
 # silicon with mlx-lm and enough memory; elsewhere the report says "training: skipped (<reason>)".
 enabled = true                     # false = the whole job does nothing
 train = true                       # false = never fine-tune, even on a Mac that could
-base_model = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"   # 1-3B; Qwen2.5-3B-Instruct-4bit if memory allows
+base_model = "mlx-community/Qwen2.5-3B-Instruct-4bit"   # 3B since 2026-11-28 (M5 Pro): real 0.66 vs 0.58 for 1.5B
 lora_rank = 8
 lora_scale = 20.0
 lora_dropout = 0.0
