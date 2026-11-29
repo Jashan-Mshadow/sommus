@@ -1044,6 +1044,10 @@ async def serve(log=print) -> None:
         await hub.add("reminders", Client(reminders.node()))
         await hub.add("wakeup", Client(wakeups.node()))
         await hub.add("contacts", Client(contacts.node()))
+        if hub.other_macs():  # use_mac: the model picks the Air or the Pro for a request's Mac tools
+            from sommus import devices
+
+            await hub.add("macs", Client(devices.macs_node(hub.other_macs())))
         scene_book = scenes.Scenes()  # run_scene / list_scenes; its hooks are filled in by Server
         await hub.add("scenes", Client(scene_book.node()))
         from sommus import calendars

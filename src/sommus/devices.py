@@ -110,3 +110,28 @@ def route(quick: Match, here: str, available: Callable[[str], bool]) -> Match:
     if chosen is None or chosen is quick:
         return quick
     return dataclasses.replace(chosen, fallback=None, fallback_args=None)
+
+
+def macs_node(others: Iterable[str]):
+    """`use_mac`: lets the model pick which Mac the next Mac tools in this request run on. The switch itself happens
+    in NodeHub.call (the tool's own server runs in another task, where the choice wouldn't stick)."""
+    from mcp.server.mcpserver import MCPServer
+    from mcp.types import ToolAnnotations
+
+    names = ", ".join(sorted(others))
+    server = MCPServer("macs", log_level="WARNING")
+
+    @server.tool(
+        description=(
+            f"Jashan has two Macs: the Air (the default, at his desk, always on) and {names} (his daily laptop). "
+            "Mac tools (battery, volume, brightness, apps, windows, files, screen) run on the Air unless you call "
+            "this first. Call use_mac alone, then the Mac tool; the choice lasts for the rest of this request. "
+            'To compare both Macs: use_mac("air"), the tool, use_mac("pro"), the tool. `mac`: "air" or "pro".'
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+        structured_output=False,
+    )
+    def use_mac(mac: str) -> str:
+        return mac  # NodeHub.call replaces this with the real answer
+
+    return server

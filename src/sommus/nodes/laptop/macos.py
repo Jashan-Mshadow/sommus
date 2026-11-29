@@ -253,13 +253,34 @@ def _display_services():
     return lib, ctypes
 
 
-MAIN_DISPLAY = 1
+def built_in_display() -> int:
+    """The id of the Mac's own screen while it's on. Display id 1 was assumed before, and with the Air's lid closed
+    on the desk monitor "Brightness 50%." was reported while nothing changed (2026-11-28)."""
+    import ctypes
+
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGGetActiveDisplayList.argtypes = [
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    cg.CGDisplayIsBuiltin.argtypes = [ctypes.c_uint32]
+    ids, count = (ctypes.c_uint32 * 16)(), ctypes.c_uint32()
+    if cg.CGGetActiveDisplayList(16, ids, ctypes.byref(count)) != 0:
+        raise ActionError("Couldn't list the displays.")
+    for display in ids[: count.value]:
+        if cg.CGDisplayIsBuiltin(display):
+            return display
+    raise ActionError(
+        "This Mac's own screen is off (lid closed on an external monitor), and an external monitor's brightness "
+        "can't be set from here. Use the monitor's buttons."
+    )
 
 
 def brightness() -> int:
     lib, ctypes = _display_services()
     level = ctypes.c_float()
-    if lib.DisplayServicesGetBrightness(MAIN_DISPLAY, ctypes.byref(level)) != 0:
+    if lib.DisplayServicesGetBrightness(built_in_display(), ctypes.byref(level)) != 0:
         raise ActionError("Couldn't read the display brightness.")
     return round(level.value * 100)
 
@@ -268,9 +289,13 @@ def set_brightness(level: int) -> int:
     if not 0 <= level <= 100:
         raise ActionError("Brightness must be between 0 and 100.")
     lib, _ = _display_services()
-    if lib.DisplayServicesSetBrightness(MAIN_DISPLAY, level / 100) != 0:
+    if lib.DisplayServicesSetBrightness(built_in_display(), level / 100) != 0:
         raise ActionError("Couldn't set the display brightness (external displays aren't supported).")
-    return level
+    time.sleep(0.2)
+    now = brightness()
+    if abs(now - level) > 3:  # never report a change that didn't happen
+        raise ActionError(f"Tried to set the brightness to {level}%, but it's still at {now}%.")
+    return now
 
 
 # ---------------------------------------------------------------- wi-fi

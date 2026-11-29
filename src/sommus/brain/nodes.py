@@ -260,6 +260,20 @@ class NodeHub:
         text = "\n".join(b.text for b in result.content if isinstance(b, types.TextContent))
         return ToolOutput([{"type": "text", "text": text}], text, bool(result.is_error))
 
+    def _use_mac(self, mac: str) -> ToolOutput:
+        """Point this request's Mac tools at another Mac. Runs in the brain's own task, so it sticks until
+        Brain.handle resets it at the end of the request."""
+        mac = mac.strip().lower().replace("macbook", "").strip()
+        if mac in ("", "air", "main"):
+            TARGET_MAC.set("")
+            text = "Mac tools now go to the MacBook Air."
+        elif mac in self.other_macs():
+            TARGET_MAC.set(mac)
+            text = f"Mac tools now go to the {MAC_LABELS.get(mac, mac)}."
+        else:
+            return ToolOutput.failure(f"No Mac called '{mac}'. Known: air, {', '.join(sorted(self.other_macs()))}.")
+        return ToolOutput([{"type": "text", "text": text}], text, False)
+
     def other_macs(self) -> set[str]:
         return {mac for mac, _ in self._other_macs}
 
@@ -312,6 +326,8 @@ class NodeHub:
         found = self._tools.get(tool_name)
         if found is None:
             return ToolOutput.failure(f"Unknown tool '{tool_name}'.")
+        if tool_name == "use_mac" and found.node == "macs":
+            return self._use_mac(str(arguments.get("mac", "")))
         mac = TARGET_MAC.get()
         if mac and found.node in self._remote:
             other = self._other_macs.get((mac, found.node))

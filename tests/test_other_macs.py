@@ -192,3 +192,24 @@ async def test_voice_tool_calls_go_to_the_mac_his_words_name(tmp_path):
     assert on_pro.text == "pro volume 40" and on_air.text == "air volume 20"
     assert pro_ran == ["pro 40"] and air_ran == ["air 20"]
     assert nodes.TARGET_MAC.get() == ""  # nothing leaks into the next request
+
+
+async def test_the_model_can_pick_a_mac_mid_request_and_compare_both():
+    """ "What's the difference between my Air's and Pro's battery": Claude said the Pro wasn't a device it had."""
+    air_server, _ = laptop("air")
+    pro_server, _ = laptop("pro")
+    async with Client(air_server) as air, Client(pro_server) as pro, NodeHub((), Policy()) as hub:
+        hub._remote["laptop"] = FakeRemote(air)
+        hub._register("laptop", (await air.list_tools()).tools)
+        hub._other_macs[("pro", "laptop")] = FakeRemote(pro)
+        await hub.add("macs", Client(devices.macs_node(hub.other_macs())))
+        token = nodes.TARGET_MAC.set("")
+        try:
+            assert (await hub.call("set_volume", {"level": 1})).text == "air volume 1"
+            assert (await hub.call("use_mac", {"mac": "pro"})).text == "Mac tools now go to the MacBook Pro."
+            assert (await hub.call("set_volume", {"level": 2})).text == "pro volume 2"
+            assert (await hub.call("use_mac", {"mac": "MacBook Air"})).text == "Mac tools now go to the MacBook Air."
+            assert (await hub.call("set_volume", {"level": 3})).text == "air volume 3"
+            assert (await hub.call("use_mac", {"mac": "mini"})).is_error
+        finally:
+            nodes.TARGET_MAC.reset(token)
