@@ -190,7 +190,9 @@ own material ("my notes", "my course notes", "section 1.7", "the lecture", "my s
 first so the answer follows what his course actually says, then explain it in your own words.
 
 Tools: use your Mac tools for volume, brightness, music, apps and the screen, then say the result in a few
-words. Chrome tabs: close_browser_tabs with "current" for "this tab" / "that tab" (the one just opened), or the
+words. He has two Macs: the MacBook Air (the default, by his monitor) and the MacBook Pro (his laptop). Call the
+Mac tool as usual for either one, or for "both": Sommus sends it to the Mac his words name, so never say you
+can't reach the Pro unless the tool result says so. Chrome tabs: close_browser_tabs with "current" for "this tab" / "that tab" (the one just opened), or the
 site's name ("YouTube"; all_matching for "all my YouTube tabs"); focus_browser_tab to switch to one. Windows:
 snap_window (left, right, maximize — what "full screen it" usually means —, center), arrange_side_by_side,
 move_window_to_display, minimize_window, hide_app. Do several steps in a row when he asks for them in one go.
@@ -295,6 +297,7 @@ class LiveConversation:
         self.on_pin = on_pin  # a tool needs the PIN: stop sending the mic to Google
         self.exchange = Exchange()
         self.last_heard = ""  # his latest words: what the outside-content rule checks a tool against
+        self.level_changed: dict[str, float] = {}  # "volume"/"brightness" → when it last ran, for "also do the Pro"
         self.last_activity = time.monotonic()
         self.handle: str | None = None  # to resume after Google asks us to reconnect
         self.going_away = False
@@ -415,9 +418,17 @@ class LiveConversation:
         recent = time.monotonic() - self.last_spoke <= RECENT_REPLY_SECONDS
         if why := overheard(asked, self.in_class(), recent):
             return why
-        if level_unasked(name, asked):
+        if level_unasked(name, asked) and not self.level_follow_up(name):
             return "the volume or brightness wasn't asked for"
         return None
+
+    def level_follow_up(self, name: str) -> bool:
+        """The same level changed moments ago: "you only did the Air, can you also do the Pro?" names no level, but
+        it continues one (2026-11-28 22:17: that call was dropped as overheard)."""
+        from sommus.brain.loop import FOLLOW_SECONDS, LEVEL_TOOLS
+
+        kind = LEVEL_TOOLS.get(name)
+        return bool(kind) and time.monotonic() - self.level_changed.get(kind, -1e9) <= FOLLOW_SECONDS
 
     async def run_tool(self, call) -> None:
         from google.genai import types
@@ -445,6 +456,10 @@ class LiveConversation:
             else:
                 result = await self.brain.call_tool(name, args, asked)
                 reply, locked = result.text, result.decision == "needs_pin"
+                from sommus.brain.loop import LEVEL_TOOLS
+
+                if name in LEVEL_TOOLS and not result.is_error:
+                    self.level_changed[LEVEL_TOOLS[name]] = time.monotonic()
         except Exception as e:  # a failed tool is something to say, not a reason to drop the conversation
             reply, locked = f"That failed: {type(e).__name__}: {e}", False
         if locked:

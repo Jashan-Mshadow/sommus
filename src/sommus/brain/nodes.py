@@ -260,11 +260,37 @@ class NodeHub:
         text = "\n".join(b.text for b in result.content if isinstance(b, types.TextContent))
         return ToolOutput([{"type": "text", "text": text}], text, bool(result.is_error))
 
+    def is_mac_tool(self, tool_name: str) -> bool:
+        found = self._tools.get(tool_name)
+        return found is not None and found.node in self._remote
+
+    async def _on_every_mac(self, found: NodeTool, tool_name: str, arguments: dict[str, Any]) -> ToolOutput:
+        """ "Both of them": the same Mac tool on the Air and on each other Mac, one line per Mac."""
+        lines, failed = [], 0
+        targets = [("air", self._remote[found.node])] + [
+            (mac, remote) for (mac, node), remote in sorted(self._other_macs.items()) if node == found.node
+        ]
+        for mac, remote in targets:
+            label = MAC_LABELS.get(mac, mac)
+            result = await self._call_remote(remote, tool_name, arguments)
+            if result is None:
+                lines.append(f"{label}: not reachable right now.")
+                failed += 1
+                continue
+            text = "\n".join(b.text for b in result.content if isinstance(b, types.TextContent)) or "(no output)"
+            failed += bool(result.is_error)
+            lines.append(f"{label}: {text}")
+        text = "\n".join(lines)
+        return ToolOutput([{"type": "text", "text": text}], text, failed == len(targets))
+
     def _use_mac(self, mac: str) -> ToolOutput:
         """Point this request's Mac tools at another Mac. Runs in the brain's own task, so it sticks until
         Brain.handle resets it at the end of the request."""
         mac = mac.strip().lower().replace("macbook", "").strip()
-        if mac in ("", "air", "main"):
+        if mac in ("both", "all", "every", "*"):
+            TARGET_MAC.set("*")
+            text = "Mac tools now go to both Macs."
+        elif mac in ("", "air", "main"):
             TARGET_MAC.set("")
             text = "Mac tools now go to the MacBook Air."
         elif mac in self.other_macs():
@@ -329,6 +355,8 @@ class NodeHub:
         if tool_name == "use_mac" and found.node == "macs":
             return self._use_mac(str(arguments.get("mac", "")))
         mac = TARGET_MAC.get()
+        if mac == "*" and found.node in self._remote:
+            return await self._on_every_mac(found, tool_name, arguments)
         if mac and found.node in self._remote:
             other = self._other_macs.get((mac, found.node))
             if other is None:

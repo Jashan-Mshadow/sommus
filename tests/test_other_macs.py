@@ -213,3 +213,39 @@ async def test_the_model_can_pick_a_mac_mid_request_and_compare_both():
             assert (await hub.call("use_mac", {"mac": "mini"})).is_error
         finally:
             nodes.TARGET_MAC.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("text", "mac_tool", "every"),
+    [
+        ("Can you set the brightness of both of them back to 90%?", True, True),
+        ("turn the volume down on both my Macs", False, True),
+        ("mute all my laptops", False, True),
+        ("both of them are due tomorrow", False, False),  # not a Mac tool: "both" is something else
+    ],
+)
+def test_both_means_every_mac(text, mac_tool, every):
+    assert devices.every_mac(text, mac_tool) is every
+
+
+async def test_both_runs_the_tool_on_each_mac_and_says_each_result(tmp_path):
+    """22:17: "set the brightness of both of them back to 90%" did only the Air."""
+    from fakes import FakeModel
+    from fakes import config as test_config
+
+    from sommus.brain.loop import Brain
+    from sommus.brain.store import Store
+
+    air_server, air_ran = laptop("air")
+    pro_server, pro_ran = laptop("pro")
+    async with Client(air_server) as air, Client(pro_server) as pro, NodeHub((), Policy()) as hub:
+        hub._remote["laptop"] = FakeRemote(air)
+        hub._register("laptop", (await air.list_tools()).tools)
+        hub._other_macs[("pro", "laptop")] = FakeRemote(pro)
+        brain = Brain(test_config(tmp_path), hub, Store(tmp_path / "t.db"), client=FakeModel(), voice=True)
+        result = await brain.call_tool("set_volume", {"level": 90}, "set the volume of both of them back to 90")
+        hub._other_macs[("pro", "laptop")] = FakeRemote(None)  # the Pro asleep
+        half = await brain.call_tool("set_volume", {"level": 5}, "both of them to 5")
+    assert result.text == "MacBook Air: air volume 90\nMacBook Pro: pro volume 90"
+    assert air_ran == ["air 90", "air 5"] and pro_ran == ["pro 90"]
+    assert half.text == "MacBook Air: air volume 5\nMacBook Pro: not reachable right now." and not half.is_error

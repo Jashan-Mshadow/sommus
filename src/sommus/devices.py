@@ -53,6 +53,17 @@ _MAC_PHRASE = re.compile(
 )
 
 
+EVERY_MAC = "*"
+_BOTH_MACS = re.compile(r"\b(?:both|all)\s+(?:of\s+)?(?:my\s+|the\s+)?(?:macs|macbooks|laptops|computers)\b", re.I)
+_BOTH = re.compile(r"\bboth\b|\ball\s+(?:of\s+)?(?:my\s+|the\s+)?(?:macs|macbooks|laptops)\b", re.I)
+
+
+def every_mac(text: str, mac_tool: bool) -> bool:
+    """ "On both my Macs" always; a bare "both" ("set the brightness of both of them to 90%") only when the tool is
+    a Mac tool, where it can only mean the two Macs."""
+    return bool(_BOTH_MACS.search(text) or (mac_tool and _BOTH.search(text)))
+
+
 def which_mac(text: str, macs: Iterable[str] = ("pro",)) -> tuple[str, str]:
     """('pro', the request without "on my Pro") when it names one of the other Macs; ('', text) otherwise."""
     found = _MAC_PHRASE.search(text)
@@ -126,7 +137,8 @@ def macs_node(others: Iterable[str]):
             f"Jashan has two Macs: the Air (the default, at his desk, always on) and {names} (his daily laptop). "
             "Mac tools (battery, volume, brightness, apps, windows, files, screen) run on the Air unless you call "
             "this first. Call use_mac alone, then the Mac tool; the choice lasts for the rest of this request. "
-            'To compare both Macs: use_mac("air"), the tool, use_mac("pro"), the tool. `mac`: "air" or "pro".'
+            'To compare both Macs: use_mac("air"), the tool, use_mac("pro"), the tool. To do the same thing on both: '
+            'use_mac("both"), then the tool once. `mac`: "air", "pro" or "both".'
         ),
         annotations=ToolAnnotations(read_only_hint=True),
         structured_output=False,

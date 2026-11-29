@@ -399,6 +399,20 @@ async def test_a_spoken_set_volume_needs_a_number_or_a_volume_word(tmp_path):
     await hub.__aexit__(None, None, None)
 
 
+async def test_also_do_the_pro_right_after_a_level_change_is_not_overheard(tmp_path):
+    """22:17: "You only did the MacBook Air. Can you also do the MacBook Pro?" was dropped: no level word in it."""
+    import time
+
+    conv, hub, *_ = await conversation(tmp_path)
+    conv.in_class = lambda: False
+    follow = "You only did the MacBook Air. Can you also do the MacBook Pro?"
+    assert conv.overheard_reason("set_brightness", follow) == "the volume or brightness wasn't asked for"
+    conv.level_changed["brightness"] = time.monotonic()  # the Air's brightness just changed
+    assert conv.overheard_reason("set_brightness", follow) is None
+    assert conv.overheard_reason("set_volume", follow) is not None  # a different level is still unasked
+    await hub.__aexit__(None, None, None)
+
+
 async def test_a_short_answer_right_after_sommus_spoke_is_a_follow_up(tmp_path):
     conv, hub, *_ = await conversation(tmp_path)
     conv.in_class = lambda: False

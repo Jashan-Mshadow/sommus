@@ -335,6 +335,8 @@ class Brain:
         is taken out first, so the fast path and the model see a plain Mac request."""
         others = self.hub.other_macs() if hasattr(self.hub, "other_macs") else set()
         mac, text = devices.which_mac(text, others) if others else ("", text)
+        if others and not mac and devices.every_mac(text, mac_tool=False):
+            mac = devices.EVERY_MAC  # "turn the volume down on both my Macs"
         token = nodes_mod.TARGET_MAC.set(mac)
         try:
             async for event in self._handle(text, confirm):
@@ -919,6 +921,8 @@ class Brain:
         # through handle(); the words he said pick the Mac here instead (2026-11-28: it read the Air's battery).
         others = self.hub.other_macs() if hasattr(self.hub, "other_macs") else set()
         mac = devices.which_mac(asked, others)[0] if others else ""
+        if others and not mac and devices.every_mac(asked, self.hub.is_mac_tool(name)):
+            mac = devices.EVERY_MAC  # "set the brightness of both of them to 90%"
         token = nodes_mod.TARGET_MAC.set(mac)
         try:
             result = await self._run_tool(turn_id, name, args, _allow)
