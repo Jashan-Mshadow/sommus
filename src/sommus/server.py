@@ -457,6 +457,9 @@ class Server:
                 self.phone.present, self.phone.many = False, False
         said = "".join(reply).strip() or "Done."
         actions = [dict(a) for a in self.phone.actions]
+        from sommus.phone_more import tagged
+
+        actions = [tagged(a) for a in actions]  # is_<kind> flags: what the generated Shortcut's Ifs check
         return {"reply": said, **({"action": ""} | self.phone.action), "actions": actions, "notices": notices}
 
     def app(self):

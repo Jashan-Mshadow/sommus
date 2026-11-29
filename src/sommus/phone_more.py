@@ -48,6 +48,22 @@ APP_LINKS = {
     "chatgpt": "chatgpt://", "duolingo": "duolingo://", "teams": "msteams://", "zoom": "zoomus://",
 }  # fmt: skip
 
+def tagged(action: dict[str, Any]) -> dict[str, Any]:
+    """The action plus `is_<kind>: 1` flags. The generated Shortcut (scripts/build-iphone-shortcut.py) branches with
+    "If <flag> has any value": a Shortcut file's "If X is <text>" comparisons came in blank on the phone (2026-11-28),
+    and "has any value" needs no text. Music also says which control, focus whether it's Sleep."""
+    out = {**action, f"is_{action.get('action', '')}": 1}
+    if action.get("action") == "music":
+        control = action.get("control", "play")
+        if control == "play":
+            out["is_play_named" if action.get("what") else "is_play_plain"] = 1
+        else:
+            out[f"is_{control}"] = 1
+    if str(action.get("action", "")).startswith("focus_") and "sleep" in str(action.get("mode", "")).lower():
+        out["is_sleep"] = 1
+    return out
+
+
 MAPS_MODES = {"driving": "d", "drive": "d", "car": "d", "walking": "w", "walk": "w", "transit": "r", "bus": "r"}
 BLOCKED_SCHEMES = ("javascript:", "data:", "file:")
 

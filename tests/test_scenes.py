@@ -362,7 +362,7 @@ async def test_goodnight_from_the_iphone_hands_the_shortcut_the_sleep_focus(tmp_
     finally:
         await hub.__aexit__(None, None, None)
     assert answer["action"] == "focus_on" and answer["mode"] == "Sleep"
-    assert answer["actions"] == [{"action": "focus_on", "mode": "Sleep"}]
+    assert answer["actions"] == [{"action": "focus_on", "mode": "Sleep", "is_focus_on": 1, "is_sleep": 1}]
     assert "Sleep Focus on" in answer["reply"] and "plug_off lamp" in calls
 
 

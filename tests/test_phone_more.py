@@ -124,8 +124,11 @@ async def test_ask_returns_actions_additively(tmp_path):
         old = await server.ask("flashlight and open maps")
         plain = await server.ask("thanks")
     assert new["action"] == "flashlight_on"
-    assert new["actions"] == [{"action": "flashlight_on"}, {"action": "open_app", "app": "Maps", "url": "maps://"}]
-    assert old["action"] == "flashlight_on" and old["actions"] == [{"action": "flashlight_on"}]
+    assert new["actions"] == [
+        {"action": "flashlight_on", "is_flashlight_on": 1},
+        {"action": "open_app", "app": "Maps", "url": "maps://", "is_open_app": 1},
+    ]
+    assert old["action"] == "flashlight_on" and old["actions"] == [{"action": "flashlight_on", "is_flashlight_on": 1}]
     assert plain["action"] == "" and plain["actions"] == [] and phone.many is False
 
 
@@ -221,7 +224,7 @@ async def test_set_a_timer_on_the_action_button_is_a_phone_timer_for_free(tmp_pa
 
         telegram = "".join([e.text async for e in server.brain.handle("set a timer for 10 minutes", allow)
                             if type(e).__name__ == "TextDelta"])  # fmt: skip
-    assert answer["actions"] == [{"action": "timer", "seconds": 600, "minutes": 10.0, "label": ""}]
+    assert answer["actions"] == [{"action": "timer", "seconds": 600, "minutes": 10.0, "label": "", "is_timer": 1}]
     assert answer["reply"] == "Timer on your phone for 10 minutes."
     assert telegram.startswith("Timer set for 10 min")  # from Telegram: the server's reminder, as before
 
@@ -231,3 +234,14 @@ def test_open_app_on_the_phone_sends_the_apps_link():
     from sommus.phone_more import APP_LINKS
 
     assert APP_LINKS["tiktok"] == "tiktok://" and APP_LINKS["spotify"] == "spotify:"
+
+
+def test_every_phone_action_carries_the_flag_the_shortcut_checks():
+    """The generated Shortcut branches on "is_<kind> has any value"; text comparisons came in blank on the phone."""
+    from sommus.phone_more import tagged
+
+    assert tagged({"action": "music", "control": "play", "what": "Gym"})["is_play_named"] == 1
+    assert tagged({"action": "music", "control": "play", "what": ""})["is_play_plain"] == 1
+    assert tagged({"action": "music", "control": "pause", "what": ""})["is_pause"] == 1
+    assert "is_sleep" not in tagged({"action": "focus_on", "mode": "Do Not Disturb"})
+    assert tagged({"action": "alarm", "time": "07:30"})["is_alarm"] == 1

@@ -131,10 +131,14 @@ def build() -> dict:
     actions = b.value("actions", answer, "Phone Actions")
     loop = new_id()
     b.add("repeat.each", GroupingIdentifier=loop, WFControlFlowMode=0, WFInput=attachment(actions))
-    kind = b.value("action", REPEAT_ITEM, "Kind")
+
+    def flag(name: str) -> str:
+        """If the action carries is_<name> (phone_more.tagged). "If <text> is <word>" came in blank on the phone
+        (2026-11-28), so every branch checks "has any value" on a flag instead: no typed-in word to lose."""
+        return b.if_(b.value(f"is_{name}", REPEAT_ITEM, f"Is {name.replace('_', ' ')}"), 100)
 
     def branch(name: str, body) -> None:
-        group = b.if_(kind, 4, name)
+        group = flag(name)
         body()
         b.end_if(group)
 
@@ -153,12 +157,11 @@ def build() -> dict:
     branch("text", send_text)
 
     def alarm():
-        at, label = key("time"), key("label")
-        dates = output(b.add("detect.date", WFInput=text(at)), "Dates")
+        at = key("time")
+        dates = output(b.add("detect.date", WFInput=attachment(at)), "Dates")
         b.add(
             "com.apple.mobiletimer-framework.MobileTimerIntents.MTCreateAlarmIntent",
             dateComponents=text(dates),
-            label=text(label),
             ShowWhenRun=True,
         )
         # Tell Sommus the alarm was really made, so it stops saying "it may not ring".
@@ -168,31 +171,29 @@ def build() -> dict:
     branch("alarm", alarm)
 
     def music():
-        control, what = key("control"), key("what")
-        g = b.if_(control, 4, "pause")
+        g = flag("pause")
         b.add("pausemusic", WFPlayPauseBehavior="Pause")
         b.end_if(g)
-        g = b.if_(control, 4, "next")
+        g = flag("next")
         b.add("skipforward")
         b.end_if(g)
-        g = b.if_(control, 4, "previous")
+        g = flag("previous")
         b.add("skipback", WFSkipBackBehavior="Previous Song")
         b.end_if(g)
-        g = b.if_(control, 4, "play")
-        named = b.if_(what, 100)  # play with a name: that playlist from his library
+        g = flag("play_named")  # "play my gym playlist": that playlist from his library
+        what = key("what")
         playlist = output(b.add("get.playlist", WFPlaylistName=text(what)), "Playlist")
         b.add("playmusic", WFMediaItems=attachment(playlist), WFPlayMusicActionShuffle="Off")
-        b.otherwise(named)
+        b.end_if(g)
+        g = flag("play_plain")
         b.add("pausemusic", WFPlayPauseBehavior="Play")
-        b.end_if(named)
         b.end_if(g)
 
     branch("music", music)
 
     def focus(on: bool):
         def body():
-            mode = key("mode")
-            g = b.if_(mode, 99, "sleep")
+            g = flag("sleep")
             b.add("dnd.set", Enabled=on, FocusModes=SLEEP_FOCUS)
             b.otherwise(g)
             b.add("dnd.set", Enabled=on, FocusModes=DND_FOCUS)
@@ -205,7 +206,7 @@ def build() -> dict:
 
     def open_link(field: str):
         def body():
-            b.add("openurls", WFInput=text(key(field)))
+            b.add("openurl", WFInput=attachment(key(field)))
 
         return body
 
@@ -215,7 +216,7 @@ def build() -> dict:
 
     def timer():
         seconds = key("seconds")
-        b.add("timer.start", WFDuration={"Value": {"Magnitude": text(seconds), "Unit": "sec"},
+        b.add("timer.start", WFDuration={"Value": {"Magnitude": attachment(seconds), "Unit": "sec"},
                                          "WFSerializationType": "WFQuantityFieldValue"})  # fmt: skip
 
     branch("timer", timer)
@@ -239,7 +240,7 @@ def build() -> dict:
         "WFWorkflowMinimumClientVersionString": "900",
         "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4282601983, "WFWorkflowIconGlyphNumber": 59511},
         "WFWorkflowImportQuestions": [],
-        "WFWorkflowTypes": ["ActionExtension", "Watch"],
+        "WFWorkflowTypes": ["Watch"],
         "WFWorkflowInputContentItemClasses": ["WFStringContentItem"],
         "WFQuickActionSurfaces": [],
         "WFWorkflowHasShortcutInputVariables": False,
