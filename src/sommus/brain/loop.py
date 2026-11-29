@@ -225,6 +225,11 @@ def project_note(path: str) -> bool:
     return clean.startswith("Portfolio/Projects/") and ".." not in clean.split("/")
 
 
+PHONE_OPEN = re.compile(
+    r"^\s*(?:can you\s+|please\s+)?(?:open|launch|start|go to)\s+(?:up\s+)?(?:the\s+|my\s+)?(.+?)"
+    r"(?:\s+app)?(?:\s+(?:on|for)\s+(?:me|my phone))?(?:\s+please)?[.!?]?\s*$",
+    re.IGNORECASE,
+)
 SUPPLEMENT_QUESTION = re.compile(
     r"\b(?:have|did)\s+i\s+(?:logged|log|taken|take|had)\b.*\b(?:supplements?|creatine|magnesium|multivitamin|"
     r"vitamins?|gumm(?:y|ies)|fish\s+oil)\b"
@@ -392,6 +397,7 @@ class Brain:
             or self._cost_question(text)
             or self._status_question(text)
             or fastpath.currency(text)  # "16,000 USD in CAD": free rates, not a model call
+            or self._phone_open(text)  # "open TikTok" into the iPhone: the phone, not the Mac or ask_claude
             or wakeup.match(text)
             or scenes.fast_match(text)  # "goodnight", "run study mode", "what scenes do I have"
             or fastpath.match(
@@ -709,6 +715,19 @@ class Brain:
                     phrase=lambda result: result,
                 )
         return None
+
+    def _phone_open(self, text: str) -> fastpath.Match | None:
+        """From the iPhone, "open TikTok" opens it on the phone ($0). The model reached for ask_claude instead and hit
+        the PIN (2026-11-28): the Mac's open-app fast path only knows apps installed on the Mac."""
+        from sommus.phone_more import APP_LINKS
+
+        if getattr(self, "source", "") != "iPhone":
+            return None
+        found = PHONE_OPEN.match(text)
+        if not found or found[1].casefold() not in APP_LINKS:
+            return None
+        app = found[1].strip()
+        return fastpath.Match("phone_open", "phone_open", {"app": app}, phrase=lambda r: r)
 
     def _fast_ready(self, quick: fastpath.Match) -> bool:
         needed = [t for t in (quick.tool, quick.read_tool) if t]

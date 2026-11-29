@@ -106,3 +106,25 @@ def test_battery_on_both_macs_is_free_and_says_each():
         == "Your MacBook Air is at 100%, about 12 hours left. Your MacBook Pro is at 56%, about 7 hours left."
     )
     assert say_battery("MacBook Air: not reachable right now.") == "MacBook Air isn't reachable right now."
+
+
+@pytest.mark.parametrize(
+    ("text", "app"),
+    [("open tiktok", "tiktok"), ("Can you open Spotify for me", "Spotify"), ("launch the instagram app", "instagram")],
+)
+def test_open_an_app_from_the_iphone_is_free_and_goes_to_the_phone(text, app):
+    from sommus.brain.loop import PHONE_OPEN
+
+    assert PHONE_OPEN.match(text)[1] == app
+
+
+def test_open_from_telegram_is_left_to_the_mac():
+    from types import SimpleNamespace
+
+    from sommus.brain.loop import Brain
+
+    brain = SimpleNamespace(source="Telegram")
+    assert Brain._phone_open(brain, "open tiktok") is None
+    brain.source = "iPhone"
+    assert Brain._phone_open(brain, "open tiktok").args == {"app": "tiktok"}
+    assert Brain._phone_open(brain, "open my linear algebra notes") is None  # not an app with a link
