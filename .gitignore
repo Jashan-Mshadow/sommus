@@ -19,3 +19,4 @@ data/
 profile.md
 scripts/sommus-live.command
 scripts/sommus-node.command
+scripts/sommus-train.command
