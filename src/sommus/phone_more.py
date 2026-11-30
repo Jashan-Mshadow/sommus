@@ -48,6 +48,7 @@ APP_LINKS = {
     "chatgpt": "chatgpt://", "duolingo": "duolingo://", "teams": "msteams://", "zoom": "zoomus://",
 }  # fmt: skip
 
+
 def tagged(action: dict[str, Any]) -> dict[str, Any]:
     """The action plus `is_<kind>: 1` flags. The generated Shortcut (scripts/build-iphone-shortcut.py) branches with
     "If <flag> has any value": a Shortcut file's "If X is <text>" comparisons came in blank on the phone (2026-11-28),

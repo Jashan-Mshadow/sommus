@@ -128,3 +128,33 @@ def test_open_from_telegram_is_left_to_the_mac():
     brain.source = "iPhone"
     assert Brain._phone_open(brain, "open tiktok").args == {"app": "tiktok"}
     assert Brain._phone_open(brain, "open my linear algebra notes") is None  # not an app with a link
+
+
+@pytest.mark.parametrize(
+    ("text", "tool", "args"),
+    [
+        ("Play my gym playlist", "phone_music", {"what": "gym", "control": "play"}),
+        ("Can you put on my sleep playlist", "phone_music", {"what": "sleep", "control": "play"}),
+        ("Set an alarm for 8:50 AM", "phone_alarm", {"time_24h": "8:50 AM"}),
+        ("set an alarm for 7 tomorrow", "phone_alarm", {"time_24h": "7"}),
+        ("turn on do not disturb", "phone_focus", {"mode": "Do Not Disturb", "on": True}),
+        ("turn off sleep focus", "phone_focus", {"mode": "Sleep", "on": False}),
+    ],
+)
+def test_everyday_phone_commands_are_free_from_the_iphone(text, tool, args):
+    from types import SimpleNamespace
+
+    from sommus.brain.loop import Brain
+
+    match = Brain._phone_quick(SimpleNamespace(source="iPhone"), text)
+    assert (match.tool, match.args) == (tool, args)
+    assert Brain._phone_quick(SimpleNamespace(source="Telegram"), text) is None  # the phone only acts via the Shortcut
+
+
+@pytest.mark.parametrize("text", ["set an alarm for my meeting", "play the playlist game with me tomorrow and"])
+def test_unclear_phone_requests_still_go_to_the_model(text):
+    from types import SimpleNamespace
+
+    from sommus.brain.loop import Brain
+
+    assert Brain._phone_quick(SimpleNamespace(source="iPhone"), text) is None

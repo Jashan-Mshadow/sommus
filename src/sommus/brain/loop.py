@@ -230,6 +230,22 @@ PHONE_OPEN = re.compile(
     r"(?:\s+app)?(?:\s+(?:on|for)\s+(?:me|my phone))?(?:\s+please)?[.!?]?\s*$",
     re.IGNORECASE,
 )
+_ASK = r"^\s*(?:hey\s+sommus,?\s+)?(?:can you\s+|could you\s+|please\s+)?"
+PHONE_PLAYLIST = re.compile(
+    _ASK + r"(?:play|put on|start|throw on|queue up)\s+(?:my\s+|the\s+)?(.+?)\s+playlist"
+    r"(?:\s+on\s+(?:my\s+)?phone)?(?:\s+please)?\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+PHONE_ALARM = re.compile(
+    _ASK + r"(?:set|make|create|put)\s+(?:an?\s+|my\s+)?alarm\s+(?:for|at)\s+"
+    r"(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)(?:\s+(?:tomorrow|tonight|today))?(?:\s+please)?\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+PHONE_FOCUS = re.compile(
+    _ASK + r"(turn on|turn off|enable|disable|start|stop|on|off)\s+(?:my\s+|the\s+)?"
+    r"(do not disturb|dnd|sleep(?:\s+(?:focus|mode))?)(?:\s+(on|off))?\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
 SUPPLEMENT_QUESTION = re.compile(
     r"\b(?:have|did)\s+i\s+(?:logged|log|taken|take|had)\b.*\b(?:supplements?|creatine|magnesium|multivitamin|"
     r"vitamins?|gumm(?:y|ies)|fish\s+oil)\b"
@@ -398,6 +414,7 @@ class Brain:
             or self._status_question(text)
             or fastpath.currency(text)  # "16,000 USD in CAD": free rates, not a model call
             or self._phone_open(text)  # "open TikTok" into the iPhone: the phone, not the Mac or ask_claude
+            or self._phone_quick(text)  # playlist, alarm, Focus from the iPhone: $0 (each cost ~8¢ on 2026-11-29)
             or wakeup.match(text)
             or scenes.fast_match(text)  # "goodnight", "run study mode", "what scenes do I have"
             or fastpath.match(
@@ -728,6 +745,24 @@ class Brain:
             return None
         app = found[1].strip()
         return fastpath.Match("phone_open", "phone_open", {"app": app}, phrase=lambda r: r)
+
+    def _phone_quick(self, text: str) -> fastpath.Match | None:
+        """From the iPhone, the everyday phone commands with no model: "play my gym playlist", "set an alarm for
+        8:50", "turn on do not disturb". On 2026-11-29 three of eight requests were these, at about 8¢ each."""
+        if getattr(self, "source", "") != "iPhone":
+            return None
+        if found := PHONE_PLAYLIST.match(text):
+            what = found[1].strip()
+            return fastpath.Match("phone_music", "phone_music", {"what": what, "control": "play"}, phrase=lambda r: r)
+        if found := PHONE_ALARM.match(text):
+            when = found[1].replace(".", "").strip()
+            return fastpath.Match("phone_alarm", "phone_alarm", {"time_24h": when}, phrase=lambda r: r)
+        if found := PHONE_FOCUS.match(text):
+            on = found[1].lower() in ("on", "enable", "start", "turn on")
+            name = found[2].lower()
+            mode = "Sleep" if name.startswith("sleep") else "Do Not Disturb"
+            return fastpath.Match("phone_focus", "phone_focus", {"mode": mode, "on": on}, phrase=lambda r: r)
+        return None
 
     def _fast_ready(self, quick: fastpath.Match) -> bool:
         needed = [t for t in (quick.tool, quick.read_tool) if t]

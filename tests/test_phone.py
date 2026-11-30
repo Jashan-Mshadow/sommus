@@ -138,7 +138,7 @@ async def test_ask_hands_the_shortcut_the_alarm_and_clears_it_for_the_next_reque
             text_reply("Alarm for 1:05."),
             text_reply("Sure."),
         )
-        first = await server.ask("set an alarm for 1:05 pm")
+        first = await server.ask("set an alarm for 1:05 pm called Lab")  # named: past the free path
         second = await server.ask("thanks")
     assert first["action"] == "alarm" and first["time"] == "13:05" and first["label"] == "Lab"
     assert first["reply"] == "Alarm for 1:05."
