@@ -749,6 +749,7 @@ async def live_chat() -> None:
         "pin_until": 0.0,
         "drops": 0,  # abrupt drops in a row: reconnect quietly a couple of times, then give up
         "opened_at": 0.0,
+        "local_until": 0.0,  # mode "local": Live is down, so Whisper + Claude + Kokoro carry the conversation
     }
     local_voice: dict[str, Any] = {"engine": None}
 
@@ -758,6 +759,16 @@ async def live_chat() -> None:
         from sommus.interfaces import voice as voice_module
 
         console.print("[dim]  Live is unavailable: answering this one with the local voice.[/]")
+        state["local_busy"] = True  # the mic loop ignores everything while this speaks (or it answers itself)
+        try:
+            await _answer_locally(request, voice_module)
+        finally:
+            while not mic.empty():  # what the mic caught meanwhile is Sommus's own voice: drop it
+                mic.get_nowait()
+            detector.reset()
+            state["local_busy"] = False
+
+    async def _answer_locally(request: str, voice_module) -> None:
 
         async def allow(name: str, args: dict[str, Any]) -> bool:
             return True
@@ -787,6 +798,14 @@ async def live_chat() -> None:
                 await asyncio.to_thread(engine_io.play, audio, threading.Event())
         except Exception as e:  # the text is on screen and in the log; a broken voice must not take Sommus down
             console.print(f"[yellow]! Local voice failed ({escape(f'{type(e).__name__}: {e}'[:120])}).[/]")
+
+    def go_local(reason: str) -> None:
+        """Gemini Live failed (didn't connect, or dropped and couldn't resume): keep the conversation going on this
+        Mac instead of going to sleep. In a week of logs (2026-11-23 to 29) 17 of 51 conversations hit a Live
+        failure and the request was lost. The next wake word tries Live again."""
+        state.update(mode="local", local_until=time.monotonic() + awake_seconds)
+        detector.reset()
+        console.print(f"[yellow]  Live is down ({escape(reason[:80])}): this conversation uses the local voice.[/]")
 
     def show(line: str) -> None:
         console.print(line)
@@ -827,9 +846,12 @@ async def live_chat() -> None:
                 f"after {attempt} {'try' if attempt == 1 else 'tries'}. `sommus voice` works without it.[/]"
             )
             log(text="", outcome=f"live did not connect: {live.reason(failure)}")
-            state["mode"] = "asleep"
+            go_local(live.reason(failure))
+            first = first or state.pop("unanswered", "")
             if first:
+                log(text=first, outcome="local: answered without Live")
                 await answer_locally(first)
+                state["local_until"] = time.monotonic() + awake_seconds
             return
         detector.reset()  # its speech score carries state: start the live session's clean
         conversation = live.LiveConversation(
@@ -838,6 +860,7 @@ async def live_chat() -> None:
         conversation.handle = handle
         engine_io.conversation_open = True  # echo cancellation stays on while Sommus talks (or it hears itself)
         state.update(mode="awake", conversation=conversation, context=context, opened_at=time.monotonic())
+        state.pop("unanswered", None)  # Live is back: the resumed session carries the conversation itself
         state["receiver"] = asyncio.create_task(receive(conversation, context))
         if first:
             await conversation.send_text(first, spoken=spoken)
@@ -860,13 +883,24 @@ async def live_chat() -> None:
         if time.monotonic() - state["opened_at"] > 60:
             state["drops"] = 0  # it ran for a while first: this is a fresh problem, not a loop
         handle = conversation.handle if conversation.going_away else None
+        unanswered = conversation.exchange.heard_text if not conversation.exchange.said_text else ""
         if dropped is not None and conversation.handle and state["drops"] < 2:
             # An abrupt drop in the middle of a conversation: pick up where it was (session resumption), quietly,
             # instead of going to sleep and making him say the wake word again. Not after 2 in a row.
             state["drops"] += 1
             handle = conversation.handle
+        if dropped is not None and not handle:
+            # Dropped and nothing to resume: don't go to sleep on him mid-conversation.
+            await close_conversation(quiet=True)
+            go_local(live.reason(dropped))
+            if unanswered:
+                log(text=unanswered, outcome="local: answered after a Live drop")
+                await answer_locally(unanswered)
+                state["local_until"] = time.monotonic() + awake_seconds
+            return
         await close_conversation(quiet=bool(handle))
         if handle:  # Google closes connections every ~10 minutes, or it dropped: carry on where it left off
+            state["unanswered"] = unanswered if dropped is not None else ""  # if resuming fails, answer it locally
             await open_conversation(handle=handle)
 
     async def close_conversation(quiet: bool = False) -> None:
@@ -887,6 +921,19 @@ async def live_chat() -> None:
         if not quiet:
             voice.chime(voice.CHIME_SLEEP)
             console.print("[dim]  … sleeping. Say “Hey Sommus” to wake me.[/]")
+
+    async def heard_locally(audio: np.ndarray) -> None:
+        """Local mode: Whisper on this Mac hears it, the brain answers, Kokoro says it."""
+        text = await asyncio.to_thread(transcriber.transcribe, audio)
+        if not text or await phrase_heard(text):
+            return
+        request = voice.heard_wake(text, wake)
+        request = text if request is None else request  # "Hey Sommus, ..." or a plain follow-up: both are for it
+        if len(request.split()) < 2:
+            return  # a cough, "okay", the name alone: not a request
+        log(text=request, outcome="local: answered without Live")
+        await answer_locally(request)
+        state["local_until"] = time.monotonic() + awake_seconds
 
     async def heard_asleep(audio: np.ndarray) -> None:
         text = await asyncio.to_thread(transcriber.transcribe, audio)
@@ -1016,6 +1063,18 @@ async def live_chat() -> None:
                     await close_conversation()
                 continue
             batch = []
+            if mode == "local":
+                if state.get("local_busy"):
+                    continue  # Sommus is speaking: its own voice isn't a request
+                if now > state["local_until"]:
+                    state["mode"] = "asleep"
+                    detector.reset()
+                    voice.chime(voice.CHIME_SLEEP)
+                    console.print("[dim]  … sleeping. Say “Hey Sommus” to wake me (Live will be tried again).[/]")
+                    continue
+                if (utterance := detector.feed(chunk)) is not None:
+                    await heard_locally(utterance)
+                continue
             if mode == "asleep" and wake_word is not None and wake_word.feed(chunk):
                 log(text="", outcome="wake: wake-word model", wake_score=round(wake_word.last_score, 3))
                 detector.reset()  # the phrase itself isn't a request; what he says next goes to Gemini
