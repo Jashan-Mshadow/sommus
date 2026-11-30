@@ -37,7 +37,11 @@ def summary(r: dict) -> str:
     syn = f"{r['synthetic_total']} synthetic (+{r['synthetic_new']}"
     syn += f", skipped: {r['synthetic_reason']})" if r["synthetic_status"] == "skipped" else ")"
     train = r["train"]
-    if train["status"] == "skipped":
+    if train["status"] == "skipped" and "16 GB" in str(train.get("short", "")):
+        # The server only collects; the M5 Pro trains daily at 13:00 (scripts/model-train-daily.sh). "Skipped" here
+        # read as if training had stopped (Jashan, 2026-11-29).
+        trained = "training: on the M5 Pro daily at 1 PM (this server only collects data)"
+    elif train["status"] == "skipped":
         trained = f"training: skipped ({train['short']})"
     elif train["status"] == "failed":
         trained = f"training: FAILED ({train['short']})"

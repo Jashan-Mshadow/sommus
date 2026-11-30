@@ -381,7 +381,7 @@ def test_a_night_writes_progress_note_and_an_honest_summary(tmp_path):
     assert r["train"]["status"] == "skipped" and r["eval"]["candidate"] is None
     assert night.summary.startswith("Night 1: 10 real examples (+10), 2 synthetic (+2), test set ")
     assert "tools covered 2/3" in night.summary
-    assert "training: skipped (needs 16 GB Apple silicon)" in night.summary
+    assert "training: on the M5 Pro daily at 1 PM (this server only collects data)" in night.summary
     assert "eval: baseline only" in night.summary and "cost $0.00" in night.summary
 
     lines = (root / "data/training/progress.jsonl").read_text().splitlines()
