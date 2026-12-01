@@ -370,7 +370,7 @@ def test_a_night_writes_progress_note_and_an_honest_summary(tmp_path):
     for i in range(10):
         log_turn(store, f"set the volume to {i} please", [("set_volume", {"level": i})])
     write_nodes(root)
-    cfg = {**nightly.DEFAULTS, "vault": str(vault), "synthetic_per_night": 2}
+    cfg = {**nightly.DEFAULTS, "vault": str(vault), "synthetic_per_night": 2, "variation_seeds_per_night": 0}
     client = FakeClient([GOOD, {"request": "battery?", "calls": [{"tool": "get_battery", "args": {}}]}])
 
     night = nightly.run(
@@ -521,3 +521,75 @@ def test_the_router_guard_hands_made_up_tools_and_blind_follow_ups_to_claude():
     good = {"calls": [{"tool": "media_control", "args": {"action": "pause"}}]}
     assert guard("pause the music", good, tools) == good
     assert guard("anything", {"escalate": True}, tools) == {"escalate": True}
+
+
+# --- variations of real requests -----------------------------------------------------------------------------
+
+
+def seed(i, request, calls=(), error=False):
+    return {"id": f"r{i}", "source": "real", "request": request, "calls": list(calls), "error": error}
+
+
+def test_variations_pick_unvaried_seeds_half_acting_half_escalating():
+    from sommus.modeltrain import variations
+
+    train_rows = [
+        seed(1, "volume 30", [{"tool": "set_volume", "args": {"level": 30}}]),
+        seed(2, "what's due this week"),  # no tool: escalate
+        seed(3, "fan off", [{"tool": "plug_off", "args": {}}]),
+        seed(4, "plan my study week"),
+    ]
+    seeds = variations.pick_seeds(train_rows, done={"r1"}, how_many=2)
+    assert [s["id"] for s in seeds] == ["r3", "r2"]
+
+
+def test_variations_keep_the_answer_type_and_the_schemas():
+    from sommus.modeltrain import variations
+
+    ok_call = {"request": "turn it down to like twenty", "calls": [{"tool": "set_volume", "args": {"level": 20}}]}
+    ok_escalate = {"request": "what should i cook tonight with what i have", "escalate": True}
+    bad_arg = {"request": "volume loud", "calls": [{"tool": "set_volume", "args": {"loudness": 9}}]}
+    secret = {"request": "my pin is 4 4 1 9 2 8 3 7 then lock it", "escalate": True}
+    assert variations.validate(ok_call, TOOLS)["calls"] == ok_call["calls"]
+    assert variations.validate(ok_escalate, TOOLS) == {
+        "source": "variation",
+        "request": ok_escalate["request"],
+        "calls": [],
+    }
+    assert variations.validate(bad_arg, TOOLS) is None
+    assert variations.validate(secret, TOOLS) is None
+    assert common.target(variations.validate(ok_escalate, TOOLS)) == {"escalate": True}
+
+
+def test_variations_are_generated_once_per_seed_and_go_to_training_only(tmp_path):
+    from sommus.modeltrain import variations
+
+    train_rows = [seed(1, "volume 30", [{"tool": "set_volume", "args": {"level": 30}}]), seed(2, "summarise my day")]
+    items = [
+        {"request": "volume thirty please", "calls": [{"tool": "set_volume", "args": {"level": 30}}]},
+        {"request": "can u sum up today for me", "escalate": True},
+        {"request": "volume 30", "calls": [{"tool": "set_volume", "args": {"level": 30}}]},  # the seed itself
+    ]
+    res = variations.generate(
+        train_rows, TOOLS, {"volume 30"}, set(), client=FakeClient(items), model="claude-haiku-4-5",
+        seeds_per_night=5, per_seed=2, invent=1, max_cost_usd=0.05, stamp="x",
+    )  # fmt: skip
+    assert res.status == "ok" and res.seed_ids == ["r1", "r2"]
+    assert [e["request"] for e in res.examples] == ["volume thirty please", "can u sum up today for me"]
+    assert res.duplicate == 1 and res.cost_usd > 0
+    again = variations.generate(
+        train_rows, TOOLS, set(), set(res.seed_ids), client=FakeClient(items), model="claude-haiku-4-5",
+        seeds_per_night=5, per_seed=2, invent=1, max_cost_usd=0.05,
+    )  # fmt: skip
+    assert again.status == "skipped"
+
+
+def test_server_side_tools_without_a_cached_schema_still_vary():
+    from sommus.modeltrain import variations
+
+    rows = [seed(1, "add milk to my todo", [{"tool": "vault_append", "args": {"note": "TODO", "text": "milk"}}])]
+    tools = variations.tools_for(TOOLS, rows)
+    eggs = [{"tool": "vault_append", "args": {"note": "TODO", "text": "eggs"}}]
+    good = {"request": "put eggs on the todo", "calls": eggs}
+    bad = {"request": "put eggs on the todo", "calls": [{"tool": "vault_append", "args": {"file": "x"}}]}
+    assert variations.validate(good, tools) is not None and variations.validate(bad, tools) is None

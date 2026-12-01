@@ -36,6 +36,8 @@ def eval_text(evaluation: dict | None) -> str:
 def summary(r: dict) -> str:
     syn = f"{r['synthetic_total']} synthetic (+{r['synthetic_new']}"
     syn += f", skipped: {r['synthetic_reason']})" if r["synthetic_status"] == "skipped" else ")"
+    if r.get("variation_total"):
+        syn += f", {r['variation_total']} variations of real requests (+{r.get('variation_new', 0)})"
     train = r["train"]
     if train["status"] == "skipped" and "16 GB" in str(train.get("short", "")):
         # The server only collects; the M5 Pro trains daily at 13:00 (scripts/model-train-daily.sh). "Skipped" here

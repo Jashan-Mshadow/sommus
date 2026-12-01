@@ -14,7 +14,7 @@ from typing import Any
 
 from sommus import config
 from sommus.brain.store import Store, Usage
-from sommus.modeltrain import common, evaluate, export, report, schemas, synth, train
+from sommus.modeltrain import common, evaluate, export, report, schemas, synth, train, variations
 
 DEFAULTS: dict[str, Any] = {
     "enabled": True,  # the data stages (export, split, synthetic, report)
@@ -35,6 +35,12 @@ DEFAULTS: dict[str, Any] = {
     "synthetic_max_usd": 0.05,
     "synthetic_model": "",  # "" = [budget] cheap_model (Haiku)
     "synthetic_tools_per_night": 10,
+    # Variations of his real requests and invented escalations (modeltrain/variations.py): 20 seeds x 4 variations
+    # + ~15 invented escalations, about 1 cent a night with Haiku.
+    "variation_seeds_per_night": 20,
+    "variations_per_seed": 4,
+    "variation_inventions": 15,
+    "variation_max_usd": 0.05,
     "exclude_tools": [
         "run_shell",
         "type_text",
@@ -88,9 +94,18 @@ def run(
     cfg = {**cfg, "synthetic_model": cfg.get("synthetic_model") or "claude-haiku-4-5"}
     data = root / "data"
     tdir = data / "training"
-    files = {n: tdir / f"{n}.jsonl" for n in ("real_train", "real_test", "synthetic_train", "synthetic_test")}
+    files = {
+        n: tdir / f"{n}.jsonl"
+        for n in ("real_train", "real_test", "synthetic_train", "synthetic_test", "variation_train")
+    }
     manifest_path, progress_path = tdir / "manifest.json", tdir / "progress.jsonl"
-    manifest = {"last_turn_id": 0, "trained_examples": 0, "last_adapter": "", **_read_manifest(manifest_path)}
+    manifest = {
+        "last_turn_id": 0,
+        "trained_examples": 0,
+        "last_adapter": "",
+        "varied_ids": [],
+        **_read_manifest(manifest_path),
+    }
     log: list[str] = []
     errors: list[str] = []
 
@@ -103,7 +118,7 @@ def run(
     sets = {n: common.read_jsonl(p) for n, p in files.items()}
     known = {common.key(ex["request"]) for rows in sets.values() for ex in rows}
     cost = 0.0
-    real_new = synth_new = 0
+    real_new = synth_new = variation_new = 0
     synth_status, synth_reason = "skipped", "disabled"
     result_train = train.TrainResult("skipped", "disabled in config", "off in config")
     evaluation: dict | None = None
@@ -173,9 +188,44 @@ def run(
                 synth_status, synth_reason = "skipped", "failed"
                 note(errors[-1])
 
+            # 3b. variations of real requests + invented escalations
+            try:
+                var = variations.generate(
+                    sets["real_train"],
+                    variations.tools_for(schemas.load_tools(data / "nodes"), sets["real_train"]),
+                    known,
+                    set(manifest["varied_ids"]),
+                    client=client,
+                    model=cfg["synthetic_model"],
+                    seeds_per_night=int(cfg["variation_seeds_per_night"]),
+                    per_seed=int(cfg["variations_per_seed"]),
+                    invent=int(cfg["variation_inventions"]),
+                    max_cost_usd=float(cfg["variation_max_usd"]),
+                    stamp=stamp,
+                )
+                if var.status == "ok":
+                    sets["variation_train"] += var.examples
+                    common.append_jsonl(files["variation_train"], var.examples)
+                    known |= {common.key(e["request"]) for e in var.examples}
+                    manifest["varied_ids"] = [*manifest["varied_ids"], *var.seed_ids]
+                    variation_new = len(var.examples)
+                    escalating = sum(1 for e in var.examples if not e["calls"])
+                    cost += var.cost_usd
+                    _log_spend(data / "sommus.db", cfg["synthetic_model"], var)
+                    note(
+                        f"variations: {variation_new} kept of {var.generated} from {len(var.seed_ids)} real requests "
+                        f"({escalating} escalate; {var.invalid} invalid, {var.duplicate} duplicates); "
+                        f"${var.cost_usd:.4f}" + (f"; {var.reason}" if var.reason else "")
+                    )
+                else:
+                    note(f"variations: skipped: {var.reason}")
+            except Exception as e:
+                errors.append(f"variations failed: {e}")
+                note(errors[-1])
+
         # 4. train
         try:
-            train_set = sets["real_train"] + sets["synthetic_train"]
+            train_set = sets["real_train"] + sets["synthetic_train"] + sets["variation_train"]
             kwargs = {"runner": runner} if runner else {}
             result_train = train.run(
                 cfg, train_set, tdir, stamp, int(manifest["trained_examples"]), hardware=hardware, **kwargs
@@ -220,6 +270,8 @@ def run(
         "synthetic_new": synth_new,
         "synthetic_status": synth_status,
         "synthetic_reason": synth_reason,
+        "variation_total": len(sets["variation_train"]),
+        "variation_new": variation_new,
         "test_total": len(sets["real_test"]) + len(sets["synthetic_test"]),
         "test_real": len(sets["real_test"]),
         "test_synthetic": len(sets["synthetic_test"]),

@@ -66,3 +66,16 @@ data stages but never fine-tunes.
 A Mac with 16 GB or more, or a cheap rented GPU hour per week, is available: then run stage 4 there and let the
 eval decide whether the model is allowed to answer anything. A model goes live only if its real-set wrong-action rate
 is near zero; that gate is a separate change.
+
+## Addendum 2026-12-01: variations of real requests (stage 3b)
+After four daily fine-tunes on the M5 Pro the model scored 0.38 on the real test against 0.65 for "always escalate":
+it got 69% of synthetic tools right but 7% of real ones. Two causes: synthetic requests are written from schemas,
+so they are cleaner than real speech, and none of them escalate, while 65% of real requests should. Real data grows
+only as fast as Jashan asks things.
+
+Stage 3b (`modeltrain/variations.py`) takes up to 20 real *training* requests a night that were not varied yet
+(half acting, half escalating), and Haiku writes 4 rewordings of each with the same answer (speech-to-text style,
+typos, other values) plus ~15 invented requests in his voice that must escalate. They go to
+`variation_train.jsonl` only, never a test set, and are scored by the same real test. Real request text now goes
+into this prompt, which the first version avoided: it is the same provider that already handled those requests, the
+export already drops secrets, and variations are checked again for secrets and PINs. Cap $0.05 a night.

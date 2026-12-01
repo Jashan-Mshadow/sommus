@@ -29,7 +29,7 @@ def is_test(request: str, percent: int = TEST_PERCENT) -> bool:
 def target(example: dict) -> dict:
     """What the small model should answer for this example: {"escalate": True} or {"calls": [...]}."""
     calls = example.get("calls") or []
-    if example.get("source") == "synthetic":
+    if example.get("source") in ("synthetic", "variation"):
         return {"calls": calls} if calls else {"escalate": True}
     easy = (
         1 <= len(calls) <= MAX_EASY_CALLS

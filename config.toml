@@ -283,6 +283,10 @@ synthetic_tools_per_night = 10     # how many of the least-covered tools each ni
 vault = "~/Documents/Jashans_Brain"
 note = "Portfolio/Projects/Sommus Model Progress.md"   # relative to the vault; one section a night
 
+variation_seeds_per_night = 20      # real requests reworded each night (modeltrain/variations.py), 4 each,
+variations_per_seed = 4             # plus ~15 invented requests that must go to Claude: ~1 cent a night
+variation_inventions = 15
+variation_max_usd = 0.05
 [voice_db]
 # Shadow-mode voice-ID data (src/sommus/voicedb.py): the Mac keeps the voice embedding (256 numbers, not audio) of each
 # sentence said in a live conversation, to build a voiceprint from real data later. The PIN is unchanged and nothing
