@@ -40,6 +40,12 @@ dependencies = [
 [project.scripts]
 sommus = "sommus.interfaces.cli:main"
 
+[project.optional-dependencies]
+talk = [
+    "parakeet-mlx>=0.8.0 ; sys_platform == 'darwin'",
+    "pipecat-ai[local-smart-turn-v3,openai,silero]>=1.17.0 ; sys_platform == 'darwin'",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"

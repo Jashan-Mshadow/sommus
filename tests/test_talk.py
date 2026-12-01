@@ -1,0 +1,131 @@
+"""`sommus talk`: the parts that decide things, without models, audio or the network."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sommus.brain.loop import TextDelta
+from sommus.interfaces import talk
+
+
+def test_brain_spec_picks_endpoint_and_key():
+    url, key, model = talk.parse_brain("gemini:gemini-flash-lite-latest")
+    assert "generativelanguage" in url and key == "GEMINI_API_KEY" and model == "gemini-flash-lite-latest"
+    url, key, model = talk.parse_brain("groq:openai/gpt-oss-20b")
+    assert "groq" in url and key == "GROQ_API_KEY" and model == "openai/gpt-oss-20b"
+    with pytest.raises(ValueError):
+        talk.parse_brain("claude-sonnet")
+
+
+def test_live_declarations_become_pipecat_schemas():
+    level = {"type": "object", "properties": {"level": {"type": "integer"}}, "required": ["level"]}
+    decls = [
+        {"name": "set_volume", "description": "Volume.", "parameters_json_schema": level},
+        {"name": "get_battery", "description": "Battery.", "parameters_json_schema": {"type": "object"}},
+    ]  # fmt: skip
+    schemas = talk.tool_schemas(decls)
+    assert [s.name for s in schemas] == ["set_volume", "get_battery"]
+    assert schemas[0].required == ["level"] and schemas[1].properties == {}
+
+
+def test_pin_and_dismiss_never_reach_the_model():
+    assert talk.screen("two six eight one", expecting_pin=True).kind == "pin"
+    assert talk.screen("that's all", expecting_pin=False).kind == "dismiss"
+    assert talk.screen("   ", expecting_pin=False).kind == "drop"
+    assert talk.screen("turn the volume down", expecting_pin=False).kind == "model"
+    assert talk.screen("go to sleep now", expecting_pin=False, is_phrase=lambda t: "sleep" in t).kind == "sleep"
+
+
+def test_gate_opens_on_wake_and_closes_when_quiet_but_not_mid_reply():
+    gate = talk.Gate(idle_seconds=10)
+    assert not gate.should_close(speaking=False, now=0)
+    gate.open(now=0)
+    assert gate.fresh
+    assert not gate.should_close(speaking=False, now=5)
+    assert not gate.should_close(speaking=True, now=50)  # still talking: wait
+    assert gate.should_close(speaking=False, now=11)
+    gate.open(now=20)
+    gate.closing = True  # "that's all"
+    assert gate.should_close(speaking=False, now=20.1)
+
+
+class FakeGate:
+    pending = None
+    unlocked = False
+    expecting = False
+
+
+class FakeBrain:
+    def __init__(self, decision="allowed"):
+        import asyncio
+
+        self.lock = asyncio.Lock()
+        self.gate = FakeGate()
+        self.decision = decision
+        self.called = []
+
+    async def handle(self, text, confirm=None):
+        self.called.append(("ask", text))
+        yield TextDelta("Your next class is at two.")
+
+    async def call_tool(self, name, args, asked, model=""):
+        self.called.append((name, args))
+        return SimpleNamespace(text="Volume set.", decision=self.decision, is_error=False)
+
+
+async def test_tools_go_through_the_server_and_overheard_ones_dont_run():
+    brain = FakeBrain()
+    runner = talk.ToolRunner(brain, in_class=lambda: True)
+    runner.last_heard = "set the volume to 30"
+    runner.addressed = runner.last_heard  # said right after the wake word
+    assert await runner.run("set_volume", {"level": 30}) == "Volume set."
+    runner.last_heard = "and then he said something about the volume"  # in class, not addressed
+    reply = await runner.run("set_volume", {"level": 80})
+    assert "Nothing was done" in reply and brain.called == [("set_volume", {"level": 30})]
+
+
+async def test_ask_sommus_and_a_locked_tool():
+    brain = FakeBrain(decision="needs_pin")
+    runner = talk.ToolRunner(brain)
+    runner.last_heard = runner.addressed = "what's my next class"
+    assert await runner.run("ask_sommus", {"request": "what's my next class"}) == "Your next class is at two."
+    assert "LOCKED" in await runner.run("read_messages", {})
+    assert runner.locked
+
+
+async def test_signatures_are_numbered_kept_and_sent_back():
+    call = SimpleNamespace(id="call_1", index=None, extra_content={"google": {"thought_signature": "abc"}})
+    chunk = SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(tool_calls=[call]))])
+
+    async def stream():
+        yield chunk
+
+    sent = []
+
+    class Completions:
+        async def create(self, **params):
+            sent.append(params)
+            return stream()
+
+    completions = Completions()
+    saved = talk.keep_signatures(completions)
+    async for _ in await completions.create(stream=True, messages=[]):
+        pass
+    assert call.index == 0 and saved["call_1"]["google"]["thought_signature"] == "abc"
+    messages = [{"role": "assistant", "tool_calls": [{"id": "call_1", "function": {"name": "x"}}]}]
+    await completions.create(messages=messages)
+    assert sent[-1]["messages"][0]["tool_calls"][0]["extra_content"] == {"google": {"thought_signature": "abc"}}
+
+
+def test_file_source_plays_once_in_chunks_then_silence():
+    source = talk.FileSource(np.ones(1000, dtype=np.float32), lead=0, tail=0)
+    source.started -= 10  # no waiting in a test
+    first, second = source.read(0.01), source.read(0.01)
+    assert len(first) == talk.CHUNK and len(second) == talk.CHUNK
+    assert source.read(0.001) is None
+
+
+def test_int16_round_trip():
+    audio = np.array([0.0, 0.5, -0.5, 1.0], dtype=np.float32)
+    assert np.allclose(talk.from_int16(talk.to_int16(audio)), audio, atol=1e-4)
