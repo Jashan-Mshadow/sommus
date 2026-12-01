@@ -38,6 +38,7 @@ OUT_RATE = 24_000
 CHUNK = 512  # DuplexAudio's mic chunk at 16 kHz (32 ms)
 AHEAD_SECONDS = 0.15  # audio handed to the speaker ahead of real time: little, so an interruption stops it fast
 HOLD_SECONDS = 1.2  # ask_sommus slower than this gets a holding line
+START_SECONDS = 300.0  # model download + load before the first word can be heard
 HOLDING_LINES = ("One sec.", "Just a moment.", "Checking.", "Give me a second.")
 
 # Free brains with an OpenAI-compatible endpoint: one code path for both. "gemini:<model>" uses the AI Studio key
@@ -666,7 +667,15 @@ def build(
             assistant_agg,
         ]
     )
-    worker = PipelineWorker(pipeline, params=PipelineParams(enable_metrics=True))
+    # Always on: Pipecat's default ends a pipeline after 5 quiet minutes, and gives the models 20 s to load (the
+    # Air's first start downloads them, and loading alone took longer there, 2026-12-01).
+    worker = PipelineWorker(
+        pipeline,
+        params=PipelineParams(enable_metrics=True),
+        idle_timeout_secs=None,
+        cancel_on_idle_timeout=False,
+        start_timeout_secs=START_SECONDS,
+    )
     worker.timings = timings  # for `--file` runs and logs
     return worker, stop
 

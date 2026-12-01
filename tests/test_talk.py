@@ -139,3 +139,12 @@ def test_engine_switch_defaults_to_gemini_and_reads_the_local_file(tmp_path):
     assert cli.voice_engine(tmp_path) == "talk"
     (tmp_path / "voice-engine").write_text("nonsense\n")
     assert cli.voice_engine(tmp_path) == "gemini"
+
+
+def test_the_pipeline_never_ends_itself_when_quiet():
+    """Pipecat's default cancels a pipeline after 5 quiet minutes: fine for a call, wrong for an assistant."""
+    import inspect
+
+    source = inspect.getsource(talk.build)
+    assert "idle_timeout_secs=None" in source and "cancel_on_idle_timeout=False" in source
+    assert talk.START_SECONDS >= 120
