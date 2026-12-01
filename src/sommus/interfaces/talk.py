@@ -1,0 +1,851 @@
+"""`sommus talk`: Sommus's own voice. Ear, brain and mouth are pieces Sommus picks, not one Google model.
+
+Why (vault: Portfolio/Projects/Sommus — Voice Options.md, 2026-11-29 and 12-01): Gemini Live dropped or failed to
+connect in about 1 conversation in 3 (17 of 51 wake-ups, Nov 23-29), answered most things with its own brain, and
+only has Google's voices. Here only the brain call leaves the Mac, as one plain request that can be retried:
+
+    mic (echo-cancelled DuplexAudio) -> wake word gate -> Silero VAD + Smart Turn v3 (has he finished?)
+      -> Parakeet (speech to text, on the Mac) -> PIN / sleep phrase / dismiss check (never sent to the model)
+      -> a free chat model (Gemini Flash-Lite, or Groq) with the quick Mac tools + ask_sommus (Claude, his data)
+      -> Chatterbox Turbo (text to speech, on the Mac, sentence by sentence) -> speaker
+
+Measured 2026-12-01: Flash-Lite picked the right tool 16/16 with its first token in ~0.7 s; Parakeet (110M) took
+~0.2 s a sentence on the Air's M1 vs ~0.6 s for Whisper small; Chatterbox Turbo speaks ~4x faster than real time on
+the Pro. Pipecat (BSD-2) runs the pipeline: streaming, interruptions (he talks, it stops), turn detection.
+
+The microphone and the speaker are one swappable pair (`AudioSource` / `AudioSink`): a Mac now, a file in tests,
+an ESP32 satellite over a WebSocket later. Gemini Live (`sommus live`) stays the default until this wins an A/B.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+import time
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+MIC_RATE = 16_000
+OUT_RATE = 24_000
+CHUNK = 512  # DuplexAudio's mic chunk at 16 kHz (32 ms)
+AHEAD_SECONDS = 0.15  # audio handed to the speaker ahead of real time: little, so an interruption stops it fast
+HOLD_SECONDS = 1.2  # ask_sommus slower than this gets a holding line
+HOLDING_LINES = ("One sec.", "Just a moment.", "Checking.", "Give me a second.")
+
+# Free brains with an OpenAI-compatible endpoint: one code path for both. "gemini:<model>" uses the AI Studio key
+# Sommus already has; "groq:<model>" needs GROQ_API_KEY (free, no card).
+BRAINS = {
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+}
+DEFAULT_BRAIN = "gemini:gemini-flash-lite-latest"
+DEFAULT_EAR = "mlx-community/parakeet-tdt_ctc-110m"
+DEFAULT_MOUTH = "mlx-community/chatterbox-turbo-4bit"
+
+# One thread for every MLX call (ear and mouth): MLX work from several threads at once is asking for trouble.
+_MLX = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sommus-mlx")
+
+
+async def on_mlx(fn, *args, **kwargs):
+    return await asyncio.get_running_loop().run_in_executor(_MLX, lambda: fn(*args, **kwargs))
+
+
+def parse_brain(spec: str) -> tuple[str, str, str]:
+    """ "gemini:gemini-flash-lite-latest" -> (base_url, key env var, model)."""
+    kind, _, model = spec.partition(":")
+    if kind not in BRAINS or not model:
+        raise ValueError(f"[talk] brain must be one of {', '.join(BRAINS)} plus ':<model>', not {spec!r}")
+    base_url, key_env = BRAINS[kind]
+    return base_url, key_env, model
+
+
+def brain_key(key_env: str) -> str:
+    if key_env == "GEMINI_API_KEY":
+        from sommus.interfaces.live import gemini_key
+
+        return gemini_key()
+    key = os.environ.get(key_env, "").strip()
+    if not key:
+        raise RuntimeError(f"No {key_env} in .env (free at console.groq.com), or use [talk] brain = '{DEFAULT_BRAIN}'.")
+    return key
+
+
+def tool_schemas(declarations: list[dict[str, Any]]):
+    """live.declarations() (Gemini's format) -> Pipecat FunctionSchemas, so both voices offer the same tools."""
+    from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+
+    out = []
+    for d in declarations:
+        schema = d.get("parameters_json_schema") or {}
+        out.append(
+            FunctionSchema(
+                name=d["name"],
+                description=d.get("description", ""),
+                properties=schema.get("properties") or {},
+                required=list(schema.get("required") or []),
+            )
+        )
+    return out
+
+
+def talk_instructions(name: str, user: str, persona: str = "butler", now: datetime | None = None) -> str:
+    """Live mode's instructions (same character, same tool rules), plus what changes when the words are read by a
+    text-to-speech voice instead of spoken by the model itself."""
+    from sommus.interfaces.live import instructions
+
+    return (
+        instructions(name, user, persona=persona, now=now)
+        + """
+
+Your words are read aloud by a speech voice, so write only what should be heard: no markdown, lists, emoji,
+asterisks or stage directions; write numbers and units the way they're said ("forty percent", "two thirty").
+The words you hear came through speech recognition: if a word looks misheard, go with the obvious meaning.
+If he says nothing that needs a reply, answer with an empty message."""
+    )
+
+
+class SignedStream:
+    """A model stream, passed through, that (1) numbers tool calls Gemini streams without an index (Pipecat read the
+    missing index as a second, nameless call, 2026-12-01) and (2) keeps each call's thought signature."""
+
+    def __init__(self, stream, saved: dict[str, Any]):
+        self.stream, self.saved = stream, saved
+        self.ids: list[str] = []
+
+    def __aiter__(self):
+        return self._chunks()
+
+    async def _chunks(self):
+        async for chunk in self.stream:
+            for choice in getattr(chunk, "choices", None) or []:
+                for call in getattr(choice.delta, "tool_calls", None) or []:
+                    if call.id and call.id not in self.ids:
+                        self.ids.append(call.id)
+                    if call.index is None:
+                        call.index = max(len(self.ids) - 1, 0)
+                    extra = getattr(call, "extra_content", None)
+                    if call.id and extra:
+                        self.saved[call.id] = extra
+            yield chunk
+
+    async def close(self) -> None:
+        if hasattr(self.stream, "close"):
+            await self.stream.close()
+
+
+def keep_signatures(completions) -> dict[str, Any]:
+    """Gemini 3 refuses a tool result unless the call it answers comes back with its thought signature ("Function
+    call is missing a thought_signature", HTTP 400, 2026-12-01), and Pipecat's context doesn't keep it. This wraps
+    the OpenAI client's `create`: signatures are noted as calls stream in and put back on the next request."""
+    original = completions.create
+    saved: dict[str, Any] = {}
+
+    async def create(**params):
+        for message in params.get("messages") or []:
+            for call in (message.get("tool_calls") or []) if isinstance(message, dict) else []:
+                if call.get("id") in saved and "extra_content" not in call:
+                    call["extra_content"] = saved[call["id"]]
+        result = await original(**params)
+        return SignedStream(result, saved) if params.get("stream") else result
+
+    completions.create = create
+    return saved
+
+
+# ------------------------------------------------------------------- what happens to his words before the model
+
+
+@dataclass
+class Gate:
+    """Whether the conversation is open: the wake word opens it, quiet or "that's all" closes it."""
+
+    idle_seconds: float = 20.0
+    is_open: bool = False
+    last_activity: float = 0.0
+    closing: bool = False  # "that's all": close once the reply has played
+    fresh: bool = False  # nothing heard yet since the wake word: the next words are meant for Sommus
+
+    def open(self, now: float | None = None) -> None:
+        self.is_open, self.closing, self.fresh = True, False, True
+        self.last_activity = time.monotonic() if now is None else now
+
+    def touch(self, now: float | None = None) -> None:
+        self.last_activity = time.monotonic() if now is None else now
+
+    def should_close(self, speaking: bool, now: float | None = None) -> bool:
+        if not self.is_open or speaking:
+            return False
+        now = time.monotonic() if now is None else now
+        return self.closing or now - self.last_activity > self.idle_seconds
+
+    def close(self) -> None:
+        self.is_open, self.closing = False, False
+
+
+@dataclass
+class Heard:
+    """What to do with one transcript before the chat model sees it."""
+
+    kind: str  # "model" (pass on), "pin" (to the server's PIN check), "sleep" (hard sleep phrase), "dismiss", "drop"
+    text: str
+    reason: str = ""
+
+
+def screen(text: str, *, expecting_pin: bool, is_phrase: Callable[[str], bool] | None = None) -> Heard:
+    """The PIN and the sleep phrase stay between this Mac and Sommus's server: never sent to the chat model."""
+    from sommus.brain import pin
+    from sommus.brain.fastpath import DISMISS
+
+    text = text.strip()
+    if not text:
+        return Heard("drop", "", "nothing heard")
+    if expecting_pin or pin.mentions_pin(text):
+        return Heard("pin", text)
+    if is_phrase is not None and is_phrase(text):
+        return Heard("sleep", text)
+    if DISMISS.match(text):
+        return Heard("dismiss", text)
+    return Heard("model", text)
+
+
+# ------------------------------------------------------------------- the tools, through Sommus's server
+
+
+@dataclass
+class ToolRunner:
+    """Runs a tool the chat model asked for through the server (permission tiers, PIN, "on my Pro"), exactly like
+    live mode. `brain` is a RemoteBrain (or a fake in tests)."""
+
+    brain: Any
+    in_class: Callable[[], bool] = lambda: False
+    last_heard: str = ""
+    addressed: str = ""  # said right after the wake word: meant for Sommus, never "overheard"
+    last_spoke: float = float("-inf")
+    locked: bool = False
+    log: Callable[..., None] = lambda **_: None
+    calls: list[str] = field(default_factory=list)
+
+    def overheard(self, name: str) -> str | None:
+        from sommus.brain.loop import level_unasked, overheard
+        from sommus.interfaces.live import RECENT_REPLY_SECONDS
+
+        if self.last_heard and self.last_heard == self.addressed:
+            return None
+        recent = time.monotonic() - self.last_spoke <= RECENT_REPLY_SECONDS
+        if why := overheard(self.last_heard, self.in_class(), recent):
+            return why
+        if level_unasked(name, self.last_heard):
+            return "the volume or brightness wasn't asked for"
+        return None
+
+    async def run(self, name: str, args: dict[str, Any]) -> str:
+        from sommus.brain.loop import Notice, TextDelta
+        from sommus.interfaces.live import LOCKED, SILENT
+
+        self.calls.append(name)
+        if why := self.overheard(name):
+            self.log(text=self.last_heard, tools=[name], outcome=f"ignored: overheard ({why})")
+            return SILENT
+        try:
+            if name == "ask_sommus":
+                parts: list[str] = []
+                async with self.brain.lock:
+                    async for event in self.brain.handle(args.get("request") or self.last_heard):
+                        if isinstance(event, TextDelta):
+                            parts.append(event.text)
+                        elif isinstance(event, Notice):
+                            parts.append(f" ({event.text})")
+                gate = self.brain.gate
+                locked, reply = gate.pending is not None and not gate.unlocked, "".join(parts).strip() or "Done."
+            else:
+                result = await self.brain.call_tool(name, args, self.last_heard, model="sommus-talk")
+                locked, reply = result.decision == "needs_pin", result.text
+        except Exception as e:  # a failed tool is something to say, not a reason to end the conversation
+            locked, reply = False, f"That failed: {type(e).__name__}: {e}"
+        self.locked = locked
+        return LOCKED if locked else reply
+
+
+# ------------------------------------------------------------------- audio in and out (swappable)
+
+
+class AudioSource:
+    """Gives 16 kHz float32 mic chunks. `read` blocks up to `timeout` and returns None when there is nothing."""
+
+    def read(self, timeout: float) -> np.ndarray | None:  # pragma: no cover - interface
+        raise NotImplementedError
+
+
+class AudioSink:
+    """Plays 24 kHz float32 audio; `flush` stops at once (he interrupted); `speaking` while audio is queued."""
+
+    def play(self, audio: np.ndarray) -> None:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def flush(self) -> None:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def speaking(self) -> bool:  # pragma: no cover - interface
+        raise NotImplementedError
+
+
+class DuplexSource(AudioSource):
+    def __init__(self, duplex):
+        self.duplex = duplex
+
+    def read(self, timeout: float) -> np.ndarray | None:
+        import queue
+
+        try:
+            return self.duplex.mic.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+
+class DuplexSink(AudioSink):
+    """Plays through the same engine as the mic, so macOS removes Sommus's own voice from what the mic hears."""
+
+    def __init__(self, duplex):
+        self.duplex = duplex
+
+    def play(self, audio: np.ndarray) -> None:
+        self.duplex.enqueue(audio)
+
+    def flush(self) -> None:
+        self.duplex.flush()
+
+    def speaking(self) -> bool:
+        return self.duplex.speaking()
+
+
+class FileSource(AudioSource):
+    """A WAV said once after `lead` seconds of silence, then silence: for tests and `sommus talk --file`."""
+
+    def __init__(self, audio: np.ndarray, lead: float = 0.5, tail: float = 30.0):
+        silence = np.zeros(int(MIC_RATE * lead), dtype=np.float32)
+        after = np.zeros(int(MIC_RATE * tail), dtype=np.float32)
+        self.audio = np.concatenate([silence, audio.astype(np.float32), after])
+        self.at = 0
+        self.started = time.monotonic()
+
+    def read(self, timeout: float) -> np.ndarray | None:
+        if self.at >= len(self.audio):
+            time.sleep(timeout)
+            return None
+        # real time: a chunk every 32 ms, like a microphone
+        due = self.started + self.at / MIC_RATE
+        if (wait := due - time.monotonic()) > 0:
+            time.sleep(min(wait, timeout))
+        chunk = self.audio[self.at : self.at + CHUNK]
+        self.at += CHUNK
+        return chunk if len(chunk) == CHUNK else np.pad(chunk, (0, CHUNK - len(chunk)))
+
+
+class FileSink(AudioSink):
+    def __init__(self):
+        self.chunks: list[np.ndarray] = []
+        self.first_at: float | None = None
+
+    def play(self, audio: np.ndarray) -> None:
+        if self.first_at is None:
+            self.first_at = time.monotonic()
+        self.chunks.append(audio)
+
+    def flush(self) -> None:
+        pass
+
+    def speaking(self) -> bool:
+        return False
+
+    def audio(self) -> np.ndarray:
+        return np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
+
+
+def to_int16(audio: np.ndarray) -> bytes:
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
+def from_int16(data: bytes) -> np.ndarray:
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+
+
+# ------------------------------------------------------------------- the pipeline (Pipecat)
+
+
+def build(
+    *,
+    source: AudioSource,
+    sink: AudioSink,
+    runner: ToolRunner,
+    gate: Gate,
+    brain_spec: str = DEFAULT_BRAIN,
+    ear_model: str = DEFAULT_EAR,
+    mouth_model: str = DEFAULT_MOUTH,
+    mouth_voice: str | None = None,
+    system: str = "",
+    declarations: list[dict[str, Any]] | None = None,
+    wake: Callable[[np.ndarray], bool] | None = None,
+    on_heard: Callable[[Heard], Awaitable[str | None]] | None = None,
+    show: Callable[[str], None] = print,
+    log: Callable[..., None] = lambda **_: None,
+):
+    """The whole voice pipeline, ready to run: returns (PipelineWorker, stop). Imports Pipecat only here, so the
+    rest of Sommus (and the 1 GB server) never needs it."""
+    from pipecat.audio.vad.silero import SileroVADAnalyzer
+    from pipecat.frames.frames import (
+        BotStartedSpeakingFrame,
+        BotStoppedSpeakingFrame,
+        ErrorFrame,
+        Frame,
+        InputAudioRawFrame,
+        InterruptionFrame,
+        LLMTextFrame,
+        OutputAudioRawFrame,
+        StartFrame,
+        TranscriptionFrame,
+        TTSAudioRawFrame,
+        TTSSpeakFrame,
+        UserStartedSpeakingFrame,
+        UserStoppedSpeakingFrame,
+    )
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from pipecat.processors.aggregators.llm_response_universal import (
+        LLMContextAggregatorPair,
+        LLMUserAggregatorParams,
+    )
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+    from pipecat.services.llm_service import FunctionCallParams
+    from pipecat.services.openai.llm import OpenAILLMService
+    from pipecat.services.settings import STTSettings, TTSSettings
+    from pipecat.services.stt_service import SegmentedSTTService
+    from pipecat.services.tts_service import TTSService
+    from pipecat.transports.base_input import BaseInputTransport
+    from pipecat.transports.base_output import BaseOutputTransport
+    from pipecat.transports.base_transport import TransportParams
+    from pipecat.utils.time import time_now_iso8601
+
+    params = TransportParams(
+        audio_in_enabled=True,
+        audio_in_sample_rate=MIC_RATE,
+        audio_out_enabled=True,
+        audio_out_sample_rate=OUT_RATE,
+    )
+    stop = threading.Event()
+    timings: dict[str, float] = {}
+
+    class MicIn(BaseInputTransport):
+        """Reads the source on a thread. While the conversation is closed, chunks go only to the wake word."""
+
+        async def start(self, frame: StartFrame):
+            await super().start(frame)
+            self._loop = asyncio.get_running_loop()
+            threading.Thread(target=self._read, name="sommus-talk-mic", daemon=True).start()
+            await self.set_transport_ready(frame)
+
+        def _read(self) -> None:
+            while not stop.is_set():
+                chunk = source.read(0.5)
+                if chunk is None:
+                    continue
+                if not gate.is_open:
+                    if wake is not None and wake(chunk):
+                        gate.open()
+                        show("[wake]")
+                        log(outcome="wake")
+                    continue
+                frame = InputAudioRawFrame(audio=to_int16(chunk), sample_rate=MIC_RATE, num_channels=1)
+                asyncio.run_coroutine_threadsafe(self.push_audio_frame(frame), self._loop)
+
+    class SpeakerOut(BaseOutputTransport):
+        """Hands audio to the sink a little ahead of real time, and empties it the moment he interrupts."""
+
+        def __init__(self, p):
+            super().__init__(p)
+            self._ahead_until = 0.0
+
+        async def start(self, frame: StartFrame):
+            await super().start(frame)
+            await self.set_transport_ready(frame)
+
+        async def process_frame(self, frame: Frame, direction: FrameDirection):
+            if isinstance(frame, InterruptionFrame):
+                sink.flush()
+                self._ahead_until = 0.0
+            await super().process_frame(frame, direction)
+
+        async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
+            audio = from_int16(frame.audio)
+            if "first_audio" not in timings and "stopped" in timings:
+                timings["first_audio"] = time.monotonic()
+                show(f"  [first audio {timings['first_audio'] - timings['stopped']:.2f} s after he stopped talking]")
+            sink.play(audio)
+            now = time.monotonic()
+            self._ahead_until = max(self._ahead_until, now) + len(audio) / frame.sample_rate
+            if (wait := self._ahead_until - now - AHEAD_SECONDS) > 0:
+                await asyncio.sleep(wait)
+            gate.touch()
+            return True
+
+    class ParakeetSTT(SegmentedSTTService):
+        """Speech to text on the Mac with NVIDIA's Parakeet (MLX). Gets each finished stretch of speech."""
+
+        def __init__(self, model_name: str, **kwargs):
+            super().__init__(settings=STTSettings(model=model_name, language=None), **kwargs)
+            self._name = model_name
+            self._model = None
+
+        @property
+        def wants_wav_segments(self) -> bool:
+            return False
+
+        @property
+        def segment_sample_rate(self) -> int:
+            return MIC_RATE
+
+        async def start(self, frame: StartFrame):
+            await super().start(frame)
+            if self._model is None:
+                from parakeet_mlx import from_pretrained
+
+                self._model = await on_mlx(from_pretrained, self._name)
+                await on_mlx(self._transcribe, np.zeros(MIC_RATE, dtype=np.float32))  # warm up: compile once now
+
+        def _transcribe(self, audio: np.ndarray) -> str:
+            import mlx.core as mx
+            from parakeet_mlx.audio import get_logmel
+
+            mel = get_logmel(mx.array(audio), self._model.preprocessor_config)
+            return self._model.generate(mel)[0].text.strip()
+
+        async def run_stt(self, audio: bytes):
+            samples = from_int16(audio)
+            if len(samples) < MIC_RATE * 0.2:
+                return
+            try:
+                text = await on_mlx(self._transcribe, samples)
+            except Exception as e:
+                yield ErrorFrame(error=f"Parakeet: {e}")
+                return
+            if text:
+                yield TranscriptionFrame(text, self._user_id, time_now_iso8601())
+
+    class ChatterboxTTS(TTSService):
+        """Text to speech on the Mac with Resemble AI's Chatterbox Turbo (MLX), one sentence at a time."""
+
+        def __init__(self, model_name: str, voice: str | None, **kwargs):
+            super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=OUT_RATE,
+                             settings=TTSSettings(model=model_name, voice=voice, language=None), **kwargs)  # fmt: skip
+            self._name, self._voice, self._model = model_name, voice, None
+
+        def can_generate_metrics(self) -> bool:
+            return True
+
+        async def start(self, frame: StartFrame):
+            await super().start(frame)
+            if self._model is None:
+                from mlx_audio.tts.utils import load_model
+
+                self._model = await on_mlx(load_model, self._name)
+                await on_mlx(self._speak, "Ready.")  # warm up: the first sentence otherwise pays ~2 s of compiling
+
+        def _speak(self, text: str) -> list[np.ndarray]:
+            extra = {"ref_audio": self._voice} if self._voice else {}
+            return [np.asarray(r.audio, dtype=np.float32) for r in self._model.generate(text=text, **extra)]
+
+        async def run_tts(self, text: str, context_id: str):
+            await self.start_tts_usage_metrics(text)
+            try:
+                for audio in await on_mlx(self._speak, text):
+                    await self.stop_ttfb_metrics()
+                    yield TTSAudioRawFrame(audio=to_int16(audio), sample_rate=OUT_RATE, num_channels=1,
+                                           context_id=context_id)  # fmt: skip
+            except Exception as e:
+                yield ErrorFrame(error=f"Chatterbox: {e}")
+
+    class Screen(FrameProcessor):
+        """Between the ear and the model: the PIN, the sleep phrase and "that's all" never reach the model."""
+
+        async def process_frame(self, frame: Frame, direction: FrameDirection):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, UserStartedSpeakingFrame):
+                gate.touch()
+            if isinstance(frame, UserStoppedSpeakingFrame):  # he stopped talking: the clock for "how fast" starts
+                timings.clear()
+                timings["stopped"] = time.monotonic()
+            if isinstance(frame, TranscriptionFrame):
+                timings["heard"] = time.monotonic()
+                gate.touch()
+                heard = screen(frame.text, expecting_pin=runner.locked or runner.brain.gate.expecting,
+                               is_phrase=None)  # fmt: skip
+                if heard.kind != "pin":
+                    show(f"you › {heard.text}")
+                if heard.kind == "model":
+                    runner.last_heard = heard.text
+                    if gate.fresh:
+                        runner.addressed, gate.fresh = heard.text, False
+                    await self.push_frame(frame, direction)
+                    return
+                reply = await on_heard(heard) if on_heard is not None else None
+                if heard.kind == "dismiss":
+                    gate.closing = True
+                if reply:
+                    await self.push_frame(TTSSpeakFrame(reply), FrameDirection.DOWNSTREAM)
+                return
+            await self.push_frame(frame, direction)
+
+    class Activity(FrameProcessor):
+        """Keeps the conversation open while Sommus talks; notes when it last spoke (for the overheard filter)."""
+
+        async def process_frame(self, frame: Frame, direction: FrameDirection):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, (BotStartedSpeakingFrame, BotStoppedSpeakingFrame)):
+                gate.touch()
+                runner.last_spoke = time.monotonic()
+            if isinstance(frame, LLMTextFrame) and "model_first" not in timings and "stopped" in timings:
+                timings["model_first"] = time.monotonic()
+            await self.push_frame(frame, direction)
+
+    base_url, key_env, model = parse_brain(brain_spec)
+    llm = OpenAILLMService(
+        api_key=brain_key(key_env),
+        base_url=base_url,
+        settings=OpenAILLMService.Settings(model=model, system_instruction=system),
+    )
+    keep_signatures(llm._client.chat.completions)
+    tts = ChatterboxTTS(mouth_model, mouth_voice)
+
+    async def handle_call(params: FunctionCallParams):
+        name, args = params.function_name, dict(params.arguments or {})
+        show(f"  → {name}({', '.join(f'{k}={v!r}' for k, v in args.items())})")
+        work = asyncio.ensure_future(runner.run(name, args))
+        if name == "ask_sommus":
+            done, _ = await asyncio.wait({work}, timeout=HOLD_SECONDS)
+            if not done:  # a slow lookup gets a holding line, not silence
+                await tts.queue_frame(TTSSpeakFrame(HOLDING_LINES[int(time.time()) % len(HOLDING_LINES)]))
+        reply = await work
+        show(f"    {reply[:200]}")
+        await params.result_callback({"result": reply})
+
+    llm.register_function(None, handle_call)
+    context = LLMContext(tools=tool_schemas(declarations or []))
+    user_agg, assistant_agg = LLMContextAggregatorPair(
+        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
+    )
+    pipeline = Pipeline(
+        [
+            MicIn(params),
+            ParakeetSTT(ear_model),
+            Screen(),
+            user_agg,
+            llm,
+            Activity(),
+            tts,
+            SpeakerOut(params),
+            assistant_agg,
+        ]
+    )
+    worker = PipelineWorker(pipeline, params=PipelineParams(enable_metrics=True))
+    worker.timings = timings  # for `--file` runs and logs
+    return worker, stop
+
+
+# ------------------------------------------------------------------- `sommus talk`
+
+
+def quiet_libraries() -> None:
+    """Pipecat logs every frame at DEBUG and mlx-audio draws progress bars: keep the screen to the conversation."""
+    import sys
+
+    os.environ.setdefault("TQDM_DISABLE", "1")
+    from loguru import logger
+
+    logger.remove()
+    logger.add(sys.stderr, level="WARNING")
+
+
+def log_line(path: Path, **fields: Any) -> None:
+    fields = {"at": datetime.now().isoformat(timespec="seconds"), "mode": "talk", **fields}
+    with path.open("a") as f:
+        f.write(json.dumps(fields) + "\n")
+
+
+async def run(file: str | None = None, out: str | None = None, fake_tools: bool = False) -> None:
+    """`sommus talk`: the wake word, then a conversation with Sommus's own voice, until quiet or "that's all".
+    `--file x.wav` says one recorded request instead of the mic and writes the reply to `--out` (no speaker)."""
+    from rich.console import Console
+
+    from sommus import config
+    from sommus.brain.store import Store
+    from sommus.client import RemoteBrain, reachable
+
+    console = Console()
+    quiet_libraries()
+    cfg = config.load()
+    settings, live_settings = config.section("talk"), config.section("live")
+    log_path = cfg.data_dir / "voice.log"
+
+    def log(**fields: Any) -> None:
+        log_line(log_path, **fields)
+
+    if fake_tools:
+        brain = FakeBrain()
+        api_tools: list[dict[str, Any]] = FAKE_TOOLS
+    else:
+        if not reachable():
+            raise SystemExit("Sommus's server isn't reachable: `sommus talk` uses its tools and brain.")
+        brain = RemoteBrain(Store(cfg.data_dir / "sommus.db"))
+        api_tools = await brain.api_tools()
+
+    from sommus.interfaces.live import declarations, in_class
+
+    gate = Gate(idle_seconds=float(settings.get("idle_seconds", 20)))
+    runner = ToolRunner(brain, in_class=in_class, log=log)
+    system = talk_instructions(cfg.name if hasattr(cfg, "name") else "Sommus", "Jashan",
+                               persona=live_settings.get("persona", "butler"))  # fmt: skip
+
+    async def on_heard(heard: Heard) -> str | None:
+        if heard.kind == "pin":
+            answer = await asyncio.to_thread(brain.gate.attempt, heard.text)
+            runner.locked = False
+            log(text="[PIN]", outcome="pin")
+            return answer
+        if heard.kind == "dismiss":
+            log(text=heard.text, outcome="dismiss")
+            return None
+        return None
+
+    duplex = None
+    wake = None
+    if file:
+        import soundfile as sf
+
+        audio, rate = sf.read(file, dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if rate != MIC_RATE:
+            from scipy.signal import resample_poly
+
+            audio = resample_poly(audio, MIC_RATE, rate).astype(np.float32)
+        source, sink = FileSource(audio), FileSink()
+        gate.open()
+        gate.idle_seconds = float(settings.get("file_seconds", 25))
+    else:
+        from sommus.interfaces.duplex import DuplexAudio
+        from sommus.interfaces.wakeword import WakeWord
+
+        duplex = DuplexAudio()
+        duplex.start()
+        source, sink = DuplexSource(duplex), DuplexSink(duplex)
+        voice_settings = config.section("voice")
+        detector = WakeWord(cfg.data_dir / "models", voice_settings.get("wake_model", "hey_jarvis_v0.1.onnx"),
+                            float(voice_settings.get("wake_threshold", 0.5)))  # fmt: skip
+        detector.warm_up()
+
+        def wake(chunk: np.ndarray) -> bool:
+            if detector.feed(chunk):
+                detector.reset()
+                return True
+            return False
+
+    worker, stop = build(
+        source=source,
+        sink=sink,
+        runner=runner,
+        gate=gate,
+        brain_spec=settings.get("brain", DEFAULT_BRAIN),
+        ear_model=settings.get("ear", DEFAULT_EAR),
+        mouth_model=settings.get("mouth", DEFAULT_MOUTH),
+        mouth_voice=settings.get("voice") or None,
+        system=system,
+        declarations=declarations(api_tools),
+        wake=wake,
+        on_heard=on_heard,
+        show=lambda line: console.print(line, markup=False, highlight=False),
+        log=log,
+    )
+
+    from pipecat.workers.runner import WorkerRunner
+
+    pipecat_runner = WorkerRunner(handle_sigint=not file)
+
+    async def watch() -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            if gate.should_close(sink.speaking()):
+                gate.close()
+                console.print("[dim]  … listening for the wake word.[/]")
+                log(outcome="closed")
+                if file:
+                    await pipecat_runner.cancel()
+                    return
+
+    ear = settings.get("ear", DEFAULT_EAR).split("/")[-1]
+    mouth = settings.get("mouth", DEFAULT_MOUTH).split("/")[-1]
+    console.print(f"[bold]Sommus talk[/] · ear {ear} · brain {settings.get('brain', DEFAULT_BRAIN)} · mouth {mouth}")
+    watcher = asyncio.create_task(watch())
+    try:
+        await pipecat_runner.add_workers(worker)
+        await pipecat_runner.run()
+    finally:
+        stop.set()
+        watcher.cancel()
+        if duplex is not None:
+            duplex.stop()
+        if hasattr(brain, "aclose"):
+            await brain.aclose()
+    if file and out:
+        import soundfile as sf
+
+        sf.write(out, sink.audio(), OUT_RATE)
+        t = worker.timings
+        summary = {k: round(v - t["stopped"], 2) for k, v in t.items() if k != "stopped"} if "stopped" in t else {}
+        console.print(f"wrote {out} ({len(sink.audio()) / OUT_RATE:.1f} s of reply) · after he finished: {summary}")
+        console.print(f"tools: {runner.calls or 'none'}")
+
+
+# ------------------------------------------------------------------- `--fake-tools`: no server, nothing happens
+
+
+FAKE_TOOLS = [
+    {"name": "set_volume", "description": "Set the Mac's output volume (0-100).",
+     "input_schema": {"type": "object", "properties": {"level": {"type": "integer"}}, "required": ["level"]}},
+    {"name": "get_battery", "description": "The Mac's battery level.",
+     "input_schema": {"type": "object", "properties": {}}},
+]  # fmt: skip
+
+
+class _FakeGate:
+    pending = None
+    unlocked = True
+    expecting = False
+
+    def attempt(self, text: str) -> str:
+        return "Unlocked."
+
+
+class FakeBrain:
+    """Answers tool calls with canned text and changes nothing: for trying the pipeline without the server."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.gate = _FakeGate()
+
+    async def handle(self, text: str, confirm=None):
+        from sommus.brain.loop import TextDelta
+
+        yield TextDelta(f"(test) Sommus would look that up: {text}")
+
+    async def call_tool(self, name: str, args: dict, asked: str, model: str = ""):
+        from sommus.client import RemoteResult
+
+        return RemoteResult(f"(test) {name} ran with {args}", "allowed", False)

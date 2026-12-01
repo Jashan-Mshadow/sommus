@@ -1741,6 +1741,7 @@ def main() -> None:
             "ui",
             "sleep-hash",
             "voice-db",
+            "talk",
         ],
         default="chat",
     )
@@ -1752,6 +1753,9 @@ def main() -> None:
     )
     parser.add_argument("--only", help="with `eval`: only commands containing this text")
     parser.add_argument("--gemini", action="store_true", help="with `voices`: hear Gemini Live's voices instead")
+    parser.add_argument("--file", help="with `talk`: say this WAV instead of using the mic (no speaker)")
+    parser.add_argument("--out", help="with `talk --file`: write the spoken reply here")
+    parser.add_argument("--fake-tools", action="store_true", help="with `talk`: no server; tools only pretend")
     args = parser.parse_args()
     load_dotenv(config.ROOT / ".env")
     commands = {
@@ -1765,6 +1769,10 @@ def main() -> None:
     try:
         if args.command == "tool":
             asyncio.run(run_tool(args.tool_name, args.tool_args))
+        elif args.command == "talk":
+            from sommus.interfaces import talk
+
+            asyncio.run(talk.run(args.file, args.out, args.fake_tools))
         elif args.command == "eval":
             asyncio.run(run_eval(args.live, args.only))
         elif args.command == "pin":
