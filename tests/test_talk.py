@@ -152,3 +152,16 @@ def test_the_pipeline_never_ends_itself_when_quiet():
     source = inspect.getsource(talk.build)
     assert "idle_timeout_secs=None" in source and "cancel_on_idle_timeout=False" in source
     assert talk.START_SECONDS >= 120
+
+
+def test_engine_switch_finds_the_live_process_from_ps():
+    from sommus.interfaces import cli
+
+    ps = (
+        "  101 /bin/zsh /Users/j/sommus/scripts/sommus-live.command\n"
+        "  102 /opt/homebrew/bin/uv run --quiet --no-sync sommus live\n"
+        "  103 /Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python "
+        "/Users/j/sommus/.venv/bin/sommus live\n"
+        "  104 /Users/j/sommus/.venv/bin/python /Users/j/sommus/.venv/bin/sommus engine talk\n"
+    )
+    assert cli.live_pids(ps) == [103]

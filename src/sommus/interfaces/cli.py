@@ -620,8 +620,23 @@ def set_engine(name: str | None) -> None:
     if name not in ENGINES:
         raise SystemExit(f"Unknown engine {name!r}: use one of {', '.join(ENGINES)}.")
     (cfg.data_dir / "voice-engine").write_text(name + "\n")
-    restarted = subprocess.run(["pkill", "-f", ".venv/bin/sommus live"], capture_output=True).returncode == 0
+    restarted = False
+    for pid in live_pids(subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)  # the wrapper (scripts/autostart.sh) starts it again in 5 s
+            restarted = True
     print(f"voice engine: {name}" + ("; Sommus live is restarting into it (~10 s)." if restarted else "."))
+
+
+def live_pids(ps_output: str) -> list[int]:
+    """The running `sommus live` processes, from `ps -axo pid=,args=`. Not pgrep/pkill: on the Air they matched
+    nothing from a shell started by Sommus itself, while ps listed the process (2026-12-01)."""
+    found = []
+    for line in ps_output.splitlines():
+        pid, _, args = line.strip().partition(" ")
+        if pid.isdigit() and args.strip().endswith("/.venv/bin/sommus live") and int(pid) != os.getpid():
+            found.append(int(pid))
+    return found
 
 
 async def live_chat() -> None:
