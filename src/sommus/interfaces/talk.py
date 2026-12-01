@@ -434,6 +434,7 @@ def build(
     ear_model: str = DEFAULT_EAR,
     mouth_model: str = DEFAULT_MOUTH,
     mouth_voice: str | None = None,
+    mouth=None,
     system: str = "",
     declarations: list[dict[str, Any]] | None = None,
     wake: Callable[[np.ndarray], bool] | None = None,
@@ -679,7 +680,7 @@ def build(
                 from mlx_audio.tts.utils import load_model
 
                 self._model = await on_mlx(load_model, self._name)
-                await on_mlx(self._speak, "Ready.")  # warm up: the first sentence otherwise pays ~2 s of compiling
+            await on_mlx(self._speak, "Ready.")  # warm up: the first sentence otherwise pays ~2 s of compiling
 
         def _speak(self, text: str) -> list[np.ndarray]:
             extra = {"ref_audio": self._voice} if self._voice else {}
@@ -783,6 +784,7 @@ def build(
     )
     keep_signatures(llm._client.chat.completions)
     tts = LocalTTS(mouth_model, mouth_voice)
+    tts._model = mouth  # loaded by run() first: see there
 
     async def handle_call(params: FunctionCallParams):
         name, args = params.function_name, dict(params.arguments or {})
@@ -889,7 +891,14 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         brain = RemoteBrain(Store(cfg.data_dir / "sommus.db"))
         api_tools = await brain.api_tools()
 
+    # The mouth loads first, while Hugging Face may still download: Whisper's warm-up switches the whole process to
+    # offline once its own model is cached (voice.quiet_hugging_face), and on the Air that left Pocket TTS, not yet
+    # downloaded, unable to load: replies of 0 s (2026-12-01).
+    from mlx_audio.tts.utils import load_model
+
     from sommus.interfaces.live import declarations, in_class
+
+    mouth = await on_mlx(load_model, settings.get("mouth", DEFAULT_MOUTH))
 
     gate = Gate(idle_seconds=float(settings.get("idle_seconds", 20)))
     sleeper = None
@@ -970,6 +979,7 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         ear_model=settings.get("ear", DEFAULT_EAR),
         mouth_model=settings.get("mouth", DEFAULT_MOUTH),
         mouth_voice=voice_path(cfg.data_dir, settings.get("voice")),
+        mouth=mouth,
         system=system,
         declarations=declarations(api_tools),
         wake=wake,
