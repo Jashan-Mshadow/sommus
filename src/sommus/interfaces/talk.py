@@ -38,6 +38,7 @@ OUT_RATE = 24_000
 CHUNK = 512  # DuplexAudio's mic chunk at 16 kHz (32 ms)
 AHEAD_SECONDS = 0.15  # audio handed to the speaker ahead of real time: little, so an interruption stops it fast
 HOLD_SECONDS = 1.2  # ask_sommus slower than this gets a holding line
+BRAIN_SLIPPED = "Sorry, sir, my brain slipped. Say that again?"
 START_SECONDS = 300.0  # model download + load before the first word can be heard
 HOLDING_LINES = ("One sec.", "Just a moment.", "Checking.", "Give me a second.")
 
@@ -330,14 +331,23 @@ class DuplexSink(AudioSink):
 class FileSource(AudioSource):
     """A WAV said once after `lead` seconds of silence, then silence: for tests and `sommus talk --file`."""
 
-    def __init__(self, audio: np.ndarray, lead: float = 0.5, tail: float = 30.0):
+    def __init__(
+        self, audio: np.ndarray, lead: float = 0.5, tail: float = 30.0, on_start: Callable[[], None] | None = None
+    ):
         silence = np.zeros(int(MIC_RATE * lead), dtype=np.float32)
         after = np.zeros(int(MIC_RATE * tail), dtype=np.float32)
         self.audio = np.concatenate([silence, audio.astype(np.float32), after])
         self.at = 0
-        self.started = time.monotonic()
+        # The clock starts at the first read, when the pipeline is ready: started at construction, the Air's slower
+        # model load meant the whole question had "played" before anyone listened (2026-12-01).
+        self.started: float | None = None
+        self.on_start = on_start
 
     def read(self, timeout: float) -> np.ndarray | None:
+        if self.started is None:
+            self.started = time.monotonic()
+            if self.on_start is not None:
+                self.on_start()
         if self.at >= len(self.audio):
             time.sleep(timeout)
             return None
@@ -677,6 +687,15 @@ def build(
         start_timeout_secs=START_SECONDS,
     )
     worker.timings = timings  # for `--file` runs and logs
+
+    @worker.event_handler("on_pipeline_error")
+    async def on_pipeline_error(_worker, frame) -> None:
+        """A failed brain call (free tiers return 503 when busy; the client already retried) is said out loud,
+        never left as silence: the whole point over Gemini Live is that a hiccup doesn't end the conversation."""
+        if getattr(frame, "processor", None) is llm and gate.is_open:
+            log(outcome="brain error", error=str(getattr(frame, "error", ""))[:200])
+            await tts.queue_frame(TTSSpeakFrame(BRAIN_SLIPPED))
+
     return worker, stop
 
 
@@ -771,8 +790,7 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
             from scipy.signal import resample_poly
 
             audio = resample_poly(audio, MIC_RATE, rate).astype(np.float32)
-        source, sink = FileSource(audio), FileSink()
-        gate.open()
+        source, sink = FileSource(audio, on_start=gate.open), FileSink()
         gate.idle_seconds = float(settings.get("file_seconds", 25))
     else:
         from sommus.interfaces.duplex import DuplexAudio

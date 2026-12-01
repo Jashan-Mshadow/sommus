@@ -119,9 +119,13 @@ async def test_signatures_are_numbered_kept_and_sent_back():
 
 
 def test_file_source_plays_once_in_chunks_then_silence():
-    source = talk.FileSource(np.ones(1000, dtype=np.float32), lead=0, tail=0)
+    opened = []
+    source = talk.FileSource(np.ones(1000, dtype=np.float32), lead=0, tail=0, on_start=lambda: opened.append(1))
+    assert source.started is None  # the clock waits for the first read, however long the models take to load
+    first = source.read(0.01)
+    assert opened == [1]
     source.started -= 10  # no waiting in a test
-    first, second = source.read(0.01), source.read(0.01)
+    second = source.read(0.01)
     assert len(first) == talk.CHUNK and len(second) == talk.CHUNK
     assert source.read(0.001) is None
 
