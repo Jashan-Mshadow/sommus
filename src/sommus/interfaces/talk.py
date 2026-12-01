@@ -396,6 +396,7 @@ def build(
     on_heard: Callable[[Heard], Awaitable[str | None]] | None = None,
     show: Callable[[str], None] = print,
     log: Callable[..., None] = lambda **_: None,
+    sleeper=None,
 ):
     """The whole voice pipeline, ready to run: returns (PipelineWorker, stop). Imports Pipecat only here, so the
     rest of Sommus (and the 1 GB server) never needs it."""
@@ -585,9 +586,20 @@ def build(
             if isinstance(frame, TranscriptionFrame):
                 timings["heard"] = time.monotonic()
                 gate.touch()
+                if sleeper is not None and sleeper.asleep:
+                    # Hard sleep: Parakeet heard it on this Mac; only the wake phrase does anything, nothing leaves.
+                    woke = sleeper.command(frame.text, "talk") == "wake"
+                    log(outcome="woke from hard sleep" if woke else "hard asleep: ignored")
+                    if woke:
+                        show("[awake]")
+                        await self.push_frame(TTSSpeakFrame("I'm back, sir."), FrameDirection.DOWNSTREAM)
+                    else:
+                        gate.closing = True
+                    return
+                is_phrase = (lambda t: sleeper.which(t) == "sleep") if sleeper is not None else None
                 heard = screen(frame.text, expecting_pin=runner.locked or runner.brain.gate.expecting,
-                               is_phrase=None)  # fmt: skip
-                if heard.kind != "pin":
+                               is_phrase=is_phrase)  # fmt: skip
+                if heard.kind not in ("pin", "sleep"):
                     show(f"you › {heard.text}")
                 if heard.kind == "model":
                     runner.last_heard = heard.text
@@ -679,9 +691,13 @@ def log_line(path: Path, **fields: Any) -> None:
         f.write(json.dumps(fields) + "\n")
 
 
-async def run(file: str | None = None, out: str | None = None, fake_tools: bool = False) -> None:
+async def run(file: str | None = None, out: str | None = None, fake_tools: bool = False, as_live: bool = False) -> None:
     """`sommus talk`: the wake word, then a conversation with Sommus's own voice, until quiet or "that's all".
-    `--file x.wav` says one recorded request instead of the mic and writes the reply to `--out` (no speaker)."""
+    `--file x.wav` says one recorded request instead of the mic and writes the reply to `--out` (no speaker).
+
+    `as_live`: run in `sommus live`'s place on the always-on Mac (`sommus engine talk`), so it also does live's
+    other jobs: serves the Mac's tools to the server, keeps the wrapper's heartbeat, follows hard sleep, and
+    restarts itself past [live] memory_limit_mb."""
     from rich.console import Console
 
     from sommus import config
@@ -709,6 +725,11 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
     from sommus.interfaces.live import declarations, in_class
 
     gate = Gate(idle_seconds=float(settings.get("idle_seconds", 20)))
+    sleeper = None
+    if as_live and not file:
+        from sommus import sleepmode
+
+        sleeper = sleepmode.Sleep(cfg.data_dir)
     runner = ToolRunner(brain, in_class=in_class, log=log)
     system = talk_instructions(cfg.name if hasattr(cfg, "name") else "Sommus", "Jashan",
                                persona=live_settings.get("persona", "butler"))  # fmt: skip
@@ -722,6 +743,11 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         if heard.kind == "dismiss":
             log(text=heard.text, outcome="dismiss")
             return None
+        if heard.kind == "sleep" and sleeper is not None:
+            sleeper.command(heard.text, "talk")
+            gate.closing = True
+            log(text="[sleep phrase]", outcome="hard sleep")
+            return "Going dark, sir."
         return None
 
     duplex = None
@@ -743,7 +769,8 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         from sommus.interfaces.duplex import DuplexAudio
         from sommus.interfaces.wakeword import WakeWord
 
-        duplex = DuplexAudio()
+        voice_gain = float(config.section("voice").get("barge_in_mic_gain", 2.0))
+        duplex = DuplexAudio(gain=voice_gain, beat_file=cfg.data_dir / "live.heartbeat" if as_live else None)
         duplex.start()
         source, sink = DuplexSource(duplex), DuplexSink(duplex)
         voice_settings = config.section("voice")
@@ -772,7 +799,31 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         on_heard=on_heard,
         show=lambda line: console.print(line, markup=False, highlight=False),
         log=log,
+        sleeper=sleeper,
     )
+    extra_tasks: list[asyncio.Task] = []
+    node_task = None
+    if as_live and not file:
+        from sommus import client as remote_brain
+        from sommus import remote
+        from sommus.interfaces import memguard
+
+        node_task, node_note = remote.serve_in_background(cfg)
+        console.print(f"[dim]{node_note}[/]")
+        memguard.MemoryGuard(cfg.data_dir / "memory.log", float(live_settings.get("memory_limit_mb", 3000)),
+                             busy=lambda: gate.is_open, name="sommus talk").start()  # fmt: skip
+
+        async def follow_server_sleep() -> None:
+            """A sleep said on Telegram silences this Mac within seconds, and ends an open conversation."""
+            while True:
+                asleep = await asyncio.to_thread(remote_brain.server_asleep)
+                if asleep is not None and sleeper is not None:
+                    if asleep and not sleeper.asleep and gate.is_open:
+                        gate.closing = True
+                    sleeper.mirror(asleep)
+                await asyncio.sleep(5)
+
+        extra_tasks.append(asyncio.create_task(follow_server_sleep()))
 
     from pipecat.workers.runner import WorkerRunner
 
@@ -799,6 +850,10 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
     finally:
         stop.set()
         watcher.cancel()
+        for task in extra_tasks:
+            task.cancel()
+        if node_task is not None:
+            await node_task.stop()
         if duplex is not None:
             duplex.stop()
         if hasattr(brain, "aclose"):

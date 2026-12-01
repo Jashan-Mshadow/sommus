@@ -129,3 +129,13 @@ def test_file_source_plays_once_in_chunks_then_silence():
 def test_int16_round_trip():
     audio = np.array([0.0, 0.5, -0.5, 1.0], dtype=np.float32)
     assert np.allclose(talk.from_int16(talk.to_int16(audio)), audio, atol=1e-4)
+
+
+def test_engine_switch_defaults_to_gemini_and_reads_the_local_file(tmp_path):
+    from sommus.interfaces import cli
+
+    assert cli.voice_engine(tmp_path) == "gemini"
+    (tmp_path / "voice-engine").write_text("talk\n")
+    assert cli.voice_engine(tmp_path) == "talk"
+    (tmp_path / "voice-engine").write_text("nonsense\n")
+    assert cli.voice_engine(tmp_path) == "gemini"

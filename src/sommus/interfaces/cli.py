@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import anthropic
@@ -594,9 +595,43 @@ async def voice_chat() -> None:
         await hub.__aexit__(None, None, None)
 
 
+ENGINES = ("gemini", "talk")
+
+
+def voice_engine(data_dir: Path) -> str:
+    """Which voice `sommus live` runs: "gemini" (Gemini Live) or "talk" (Sommus's own ear, brain and mouth, the
+    beta). `sommus engine talk` writes data/voice-engine on this Mac, so trying it never needs a commit."""
+    try:
+        chosen = (data_dir / "voice-engine").read_text().strip()
+    except OSError:
+        chosen = ""
+    chosen = chosen or str(config.section("live").get("engine", "gemini"))
+    return chosen if chosen in ENGINES else "gemini"
+
+
+def set_engine(name: str | None) -> None:
+    """`sommus engine [gemini|talk]`: show or switch the voice; a running `sommus live` restarts into it (~10 s)."""
+    import subprocess
+
+    cfg = config.load()
+    if not name:
+        print(f"voice engine: {voice_engine(cfg.data_dir)}  (switch: sommus engine gemini|talk)")
+        return
+    if name not in ENGINES:
+        raise SystemExit(f"Unknown engine {name!r}: use one of {', '.join(ENGINES)}.")
+    (cfg.data_dir / "voice-engine").write_text(name + "\n")
+    restarted = subprocess.run(["pkill", "-f", ".venv/bin/sommus live"], capture_output=True).returncode == 0
+    print(f"voice engine: {name}" + ("; Sommus live is restarting into it (~10 s)." if restarted else "."))
+
+
 async def live_chat() -> None:
     """Talk to Sommus through Gemini Live: say "Hey Sommus", then talk like you would to a person — interrupt
     it, change your mind mid-sentence. Sommus keeps the wake word, the tools, the PIN and the rules."""
+    if voice_engine(config.load().data_dir) == "talk":
+        from sommus.interfaces import talk
+
+        await talk.run(as_live=True)
+        return
     from google import genai
 
     from sommus.interfaces import duplex, live, voice, wakeword
@@ -1110,7 +1145,7 @@ async def live_chat() -> None:
 
         memguard.MemoryGuard(
             cfg.data_dir / "memory.log",
-            float(settings.get("memory_limit_mb", 2000)),
+            float(settings.get("memory_limit_mb", 3000)),
             busy=lambda: engine_io.conversation_open or engine_io.speaking,
         ).start()
         pumping = asyncio.create_task(pump())
@@ -1749,6 +1784,7 @@ def main() -> None:
             "sleep-hash",
             "voice-db",
             "talk",
+            "engine",
         ],
         default="chat",
     )
@@ -1780,6 +1816,8 @@ def main() -> None:
             from sommus.interfaces import talk
 
             asyncio.run(talk.run(args.file, args.out, args.fake_tools))
+        elif args.command == "engine":
+            set_engine(args.tool_name)
         elif args.command == "eval":
             asyncio.run(run_eval(args.live, args.only))
         elif args.command == "pin":
