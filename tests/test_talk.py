@@ -110,7 +110,7 @@ async def test_signatures_are_numbered_kept_and_sent_back():
 
     completions = Completions()
     saved = talk.keep_signatures(completions)
-    async for _ in await completions.create(stream=True, messages=[]):
+    async for _ in await completions.create(stream=True, messages=[{"role": "user", "content": "hi"}]):
         pass
     assert call.index == 0 and saved["call_1"]["google"]["thought_signature"] == "abc"
     messages = [{"role": "assistant", "tool_calls": [{"id": "call_1", "function": {"name": "x"}}]}]
@@ -165,3 +165,26 @@ def test_engine_switch_finds_the_live_process_from_ps():
         "  104 /Users/j/sommus/.venv/bin/python /Users/j/sommus/.venv/bin/sommus engine talk\n"
     )
     assert cli.live_pids(ps) == [103]
+
+
+def test_hey_sommus_wakes_it_from_the_transcript_like_live_mode():
+    """134 of 137 wake-ups on the Air (Nov 18 to 30) were "Hey Sommus" heard this way, not the Jarvis model."""
+    from sommus.interfaces.voice import heard_wake, wake_pattern
+
+    phrases = wake_pattern(["sommus", "hey sommus", "hey jarvis"])
+    assert heard_wake("Hey Sommus, turn the volume down", phrases) == "turn the volume down"
+    assert heard_wake("what time is it, Sommus?", phrases) == "what time is it"
+    assert heard_wake("I'm working on Sommus tonight", phrases) is None
+
+
+async def test_a_turn_with_nothing_said_never_reaches_the_model():
+    sent = []
+
+    class Completions:
+        async def create(self, **params):
+            sent.append(params)
+
+    completions = Completions()
+    talk.keep_signatures(completions)
+    stream = await completions.create(stream=True, messages=[{"role": "system", "content": "be brief"}])
+    assert [chunk async for chunk in stream] == [] and sent == []

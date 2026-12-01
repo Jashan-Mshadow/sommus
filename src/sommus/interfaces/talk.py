@@ -143,6 +143,11 @@ class SignedStream:
             await self.stream.close()
 
 
+async def _no_chunks():
+    return
+    yield
+
+
 def keep_signatures(completions) -> dict[str, Any]:
     """Gemini 3 refuses a tool result unless the call it answers comes back with its thought signature ("Function
     call is missing a thought_signature", HTTP 400, 2026-12-01), and Pipecat's context doesn't keep it. This wraps
@@ -155,6 +160,11 @@ def keep_signatures(completions) -> dict[str, Any]:
             for call in (message.get("tool_calls") or []) if isinstance(message, dict) else []:
                 if call.get("id") in saved and "extra_content" not in call:
                     call["extra_content"] = saved[call["id"]]
+        messages = params.get("messages") or []
+        if params.get("stream") and not any(isinstance(m, dict) and m.get("role") == "user" for m in messages):
+            # A turn ended with nothing for the model (noise, or words the Screen kept back): Gemini answers an
+            # empty conversation with HTTP 400, which read as a broken brain (2026-12-01). Say nothing instead.
+            return SignedStream(_no_chunks(), saved)
         result = await original(**params)
         return SignedStream(result, saved) if params.get("stream") else result
 
@@ -404,6 +414,8 @@ def build(
     system: str = "",
     declarations: list[dict[str, Any]] | None = None,
     wake: Callable[[np.ndarray], bool] | None = None,
+    wake_phrases: Any = None,
+    wake_transcribe: Callable[[np.ndarray], str] | None = None,
     on_heard: Callable[[Heard], Awaitable[str | None]] | None = None,
     show: Callable[[str], None] = print,
     log: Callable[..., None] = lambda **_: None,
@@ -419,6 +431,7 @@ def build(
         Frame,
         InputAudioRawFrame,
         InterruptionFrame,
+        LLMMessagesAppendFrame,
         LLMTextFrame,
         OutputAudioRawFrame,
         StartFrame,
@@ -455,6 +468,11 @@ def build(
     stop = threading.Event()
     timings: dict[str, float] = {}
 
+    from sommus.interfaces import voice
+
+    # Speech while the conversation is closed, for the wake phrases; Silero on torch, with the leak fixed.
+    phrase_ear = voice.SpeechDetector(silence_seconds=0.6) if wake_phrases is not None else None
+
     class MicIn(BaseInputTransport):
         """Reads the source on a thread. While the conversation is closed, chunks go only to the wake word."""
 
@@ -464,19 +482,48 @@ def build(
             threading.Thread(target=self._read, name="sommus-talk-mic", daemon=True).start()
             await self.set_transport_ready(frame)
 
+        def _push(self, chunk: np.ndarray) -> None:
+            frame = InputAudioRawFrame(audio=to_int16(chunk), sample_rate=MIC_RATE, num_channels=1)
+            asyncio.run_coroutine_threadsafe(self.push_audio_frame(frame), self._loop)
+
         def _read(self) -> None:
             while not stop.is_set():
                 chunk = source.read(0.5)
                 if chunk is None:
                     continue
                 if not gate.is_open:
-                    if wake is not None and wake(chunk):
+                    if wake is not None and wake(chunk):  # "Hey Jarvis": the wake-word model, instant
                         gate.open()
                         show("[wake]")
-                        log(outcome="wake")
+                        log(outcome="wake: wake-word model")
+                        if phrase_ear is not None:
+                            phrase_ear.reset()
+                    elif phrase_ear is not None and (said := phrase_ear.feed(chunk)) is not None:
+                        self._phrase_wake(said)
                     continue
-                frame = InputAudioRawFrame(audio=to_int16(chunk), sample_rate=MIC_RATE, num_channels=1)
-                asyncio.run_coroutine_threadsafe(self.push_audio_frame(frame), self._loop)
+                self._push(chunk)
+
+        def _phrase_wake(self, said: np.ndarray) -> None:
+            """ "Hey Sommus" (and the other [voice] wake_phrases): no wake-word model knows it yet, so, like live
+            mode, each finished stretch of speech is transcribed on this Mac and checked. Nothing leaves the Mac.
+            On a match, what followed the phrase goes to the model as text, so "Hey Sommus, volume 30" is one request.
+
+            Whisper, live's ear, by default: voice.WAKE_WORDS lists how it mishears "Sommus" in his voice (134 of 137
+            wake-ups on the Air, Nov 18 to 30). Parakeet heard it as "some of us" (2026-12-01)."""
+            transcribe = wake_transcribe or (ear._transcribe if ear._model is not None else None)
+            if transcribe is None or len(said) < MIC_RATE * 0.3:
+                return
+            try:
+                text = _MLX.submit(transcribe, said).result()
+            except Exception:
+                return
+            request = voice.heard_wake(text, wake_phrases)
+            if request is None:
+                return
+            gate.open()
+            show("[wake]")
+            log(text=text, outcome="wake: phrase")
+            asyncio.run_coroutine_threadsafe(screen_step.wake_request(request), self._loop)
 
     class SpeakerOut(BaseOutputTransport):
         """Hands audio to the sink a little ahead of real time, and empties it the moment he interrupts."""
@@ -595,36 +642,53 @@ def build(
                 timings.clear()
                 timings["stopped"] = time.monotonic()
             if isinstance(frame, TranscriptionFrame):
-                timings["heard"] = time.monotonic()
-                gate.touch()
-                if sleeper is not None and sleeper.asleep:
-                    # Hard sleep: Parakeet heard it on this Mac; only the wake phrase does anything, nothing leaves.
-                    woke = sleeper.command(frame.text, "talk") == "wake"
-                    log(outcome="woke from hard sleep" if woke else "hard asleep: ignored")
-                    if woke:
-                        show("[awake]")
-                        await self.push_frame(TTSSpeakFrame("I'm back, sir."), FrameDirection.DOWNSTREAM)
-                    else:
-                        gate.closing = True
-                    return
-                is_phrase = (lambda t: sleeper.which(t) == "sleep") if sleeper is not None else None
-                heard = screen(frame.text, expecting_pin=runner.locked or runner.brain.gate.expecting,
-                               is_phrase=is_phrase)  # fmt: skip
-                if heard.kind not in ("pin", "sleep"):
-                    show(f"you › {heard.text}")
-                if heard.kind == "model":
-                    runner.last_heard = heard.text
-                    if gate.fresh:
-                        runner.addressed, gate.fresh = heard.text, False
+                if await self.heard_text(frame.text):
                     await self.push_frame(frame, direction)
-                    return
-                reply = await on_heard(heard) if on_heard is not None else None
-                if heard.kind == "dismiss":
-                    gate.closing = True
-                if reply:
-                    await self.push_frame(TTSSpeakFrame(reply), FrameDirection.DOWNSTREAM)
                 return
             await self.push_frame(frame, direction)
+
+        async def wake_request(self, request: str) -> None:
+            """What followed "Hey Sommus" in the same breath, already transcribed: straight to the model as text
+            (after the same checks), instead of replaying the audio, which Pipecat's turn detection lost."""
+            timings.clear()
+            timings["stopped"] = time.monotonic()
+            if not request:
+                await self.push_frame(TTSSpeakFrame("Yes, sir?"), FrameDirection.DOWNSTREAM)
+                return
+            if await self.heard_text(request):
+                append = LLMMessagesAppendFrame(messages=[{"role": "user", "content": request}], run_llm=True)
+                await self.push_frame(append, FrameDirection.DOWNSTREAM)
+
+        async def heard_text(self, text: str) -> bool:
+            """True when `text` goes on to the model; the PIN, the sleep phrase and "that's all" are handled here."""
+            timings["heard"] = time.monotonic()
+            gate.touch()
+            if sleeper is not None and sleeper.asleep:
+                # Hard sleep: Parakeet heard it on this Mac; only the wake phrase does anything, nothing leaves.
+                woke = sleeper.command(text, "talk") == "wake"
+                log(outcome="woke from hard sleep" if woke else "hard asleep: ignored")
+                if woke:
+                    show("[awake]")
+                    await self.push_frame(TTSSpeakFrame("I'm back, sir."), FrameDirection.DOWNSTREAM)
+                else:
+                    gate.closing = True
+                return False
+            is_phrase = (lambda t: sleeper.which(t) == "sleep") if sleeper is not None else None
+            heard = screen(text, expecting_pin=runner.locked or runner.brain.gate.expecting,
+                           is_phrase=is_phrase)  # fmt: skip
+            if heard.kind not in ("pin", "sleep"):
+                show(f"you › {heard.text}")
+            if heard.kind == "model":
+                runner.last_heard = heard.text
+                if gate.fresh:
+                    runner.addressed, gate.fresh = heard.text, False
+                return True
+            reply = await on_heard(heard) if on_heard is not None else None
+            if heard.kind == "dismiss":
+                gate.closing = True
+            if reply:
+                await self.push_frame(TTSSpeakFrame(reply), FrameDirection.DOWNSTREAM)
+            return False
 
     class Activity(FrameProcessor):
         """Keeps the conversation open while Sommus talks; notes when it last spoke (for the overheard filter)."""
@@ -664,11 +728,13 @@ def build(
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
     )
+    ear = ParakeetSTT(ear_model)
+    screen_step = Screen()
     pipeline = Pipeline(
         [
             MicIn(params),
-            ParakeetSTT(ear_model),
-            Screen(),
+            ear,
+            screen_step,
             user_agg,
             llm,
             Activity(),
@@ -780,6 +846,8 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
 
     duplex = None
     wake = None
+    wake_phrases = None
+    whisper = None
     if file:
         import soundfile as sf
 
@@ -811,6 +879,14 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
                 return True
             return False
 
+        from sommus.interfaces.voice import wake_pattern
+
+        wake_phrases = wake_pattern(voice_settings.get("wake_phrases", ["sommus", "hey sommus"]))
+        from sommus.interfaces.voice import Transcriber
+
+        whisper = Transcriber(voice_settings.get("stt_model", "mlx-community/whisper-small.en-mlx"))
+        await on_mlx(whisper.warm_up)
+
     worker, stop = build(
         source=source,
         sink=sink,
@@ -823,6 +899,8 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         system=system,
         declarations=declarations(api_tools),
         wake=wake,
+        wake_phrases=wake_phrases,
+        wake_transcribe=whisper.transcribe if whisper is not None else None,
         on_heard=on_heard,
         show=lambda line: console.print(line, markup=False, highlight=False),
         log=log,
