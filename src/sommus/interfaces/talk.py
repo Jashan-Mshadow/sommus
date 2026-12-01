@@ -837,7 +837,7 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
 
         node_task, node_note = remote.serve_in_background(cfg)
         console.print(f"[dim]{node_note}[/]")
-        memguard.MemoryGuard(cfg.data_dir / "memory.log", float(live_settings.get("memory_limit_mb", 3000)),
+        memguard.MemoryGuard(cfg.data_dir / "memory.log", float(settings.get("memory_limit_mb", 4500)),
                              busy=lambda: gate.is_open, name="sommus talk").start()  # fmt: skip
 
         async def follow_server_sleep() -> None:

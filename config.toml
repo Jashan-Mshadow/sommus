@@ -206,6 +206,14 @@ interrupt_sensitivity = "low"        # "high": any sound cuts it off · "low": i
 memory_limit_mb = 3000               # restart live (5 s, never mid-conversation) past this: a fresh one is ~1.7 GB
                                      # on the Air; a leak once took it to 19 GB and 9 GB of swap (2026-12-01)
 
+[talk]
+# `sommus talk`, Sommus's own voice (beta, 2026-12-01): `sommus engine talk` on the Air runs it in live's place,
+# `sommus engine gemini` goes back. Study guide: vault "Sommus — How Voice Works".
+brain = "gemini:gemini-flash-lite-latest"   # free chat model; or "groq:<model>" with GROQ_API_KEY in .env
+voice = ""                           # "" = Chatterbox's default voice · or a WAV of a voice to clone
+idle_seconds = 20                    # the conversation closes after this long quiet
+memory_limit_mb = 4500               # measured on the Air: 3.1 GB peak with all the models loaded
+
 [deploy]
 # The always-on brain (Oracle free server) and the Mac, on Jashan's tailnet. On the server, SOMMUS_ROLE=server
 # makes the nodes marked where = "mac" remote: the Mac serves them with `sommus node`.
