@@ -4,14 +4,16 @@ Why (vault: Portfolio/Projects/Sommus — Voice Options.md, 2026-11-29 and 12-01
 connect in about 1 conversation in 3 (17 of 51 wake-ups, Nov 23-29), answered most things with its own brain, and
 only has Google's voices. Here only the brain call leaves the Mac, as one plain request that can be retried:
 
-    mic (echo-cancelled DuplexAudio) -> wake word gate -> Silero VAD + Smart Turn v3 (has he finished?)
-      -> Parakeet (speech to text, on the Mac) -> PIN / sleep phrase / dismiss check (never sent to the model)
+    mic (echo-cancelled DuplexAudio) -> wake gate ("Hey Sommus" by Whisper, "Hey Jarvis" by openWakeWord)
+      -> Silero VAD + Smart Turn v3 (has he finished?) -> Whisper (speech to text, on the Mac)
+      -> PIN / sleep phrase / dismiss check (never sent to the model)
       -> a free chat model (Gemini Flash-Lite, or Groq) with the quick Mac tools + ask_sommus (Claude, his data)
-      -> Chatterbox Turbo (text to speech, on the Mac, sentence by sentence) -> speaker
+      -> Pocket TTS in the butler voice (assets/voices, on the Mac, sentence by sentence) -> speaker
 
-Measured 2026-12-01: Flash-Lite picked the right tool 16/16 with its first token in ~0.7 s; Parakeet (110M) took
-~0.2 s a sentence on the Air's M1 vs ~0.6 s for Whisper small; Chatterbox Turbo speaks ~4x faster than real time on
-the Pro. Pipecat (BSD-2) runs the pipeline: streaming, interruptions (he talks, it stops), turn detection.
+Version 2 (2026-12-01 evening). Version 1 used Parakeet 110M and Chatterbox Turbo: on the Air Parakeet misheard
+him, Chatterbox's voice wasn't liked, and at 2.8 GB the Air stalled its mic and crashed. Whisper is the ear live
+mode already trusts (and the wake check loads it anyway); Pocket TTS (100M) speaks ~12x faster than real time on
+the Pro. First audio, Pro, headless: 0.9 s (version 1: 1.7 to 2.1 s). Flash-Lite picked the right tool 16/16.
 
 The microphone and the speaker are one swappable pair (`AudioSource` / `AudioSink`): a Mac now, a file in tests,
 an ESP32 satellite over a WebSocket later. Gemini Live (`sommus live`) stays the default until this wins an A/B.
@@ -49,8 +51,29 @@ BRAINS = {
     "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
 }
 DEFAULT_BRAIN = "gemini:gemini-flash-lite-latest"
-DEFAULT_EAR = "mlx-community/parakeet-tdt_ctc-110m"
-DEFAULT_MOUTH = "mlx-community/chatterbox-turbo-4bit"
+DEFAULT_EAR = "mlx-community/whisper-small.en-mlx"  # Parakeet 110M misheard his voice on the Air (2026-12-01)
+DEFAULT_MOUTH = "mlx-community/pocket-tts"  # 100M: ~12x real time on the Pro, light enough for the Air
+DEFAULT_VOICE = "butler"  # assets/voices/<name>.wav: designed with Qwen3-TTS VoiceDesign, copied by the mouth
+VOICES_DIR = Path(__file__).resolve().parents[3] / "assets" / "voices"
+
+
+def voice_path(data_dir: Path, configured: str | None) -> str | None:
+    """The reference WAV the mouth speaks like: data/talk-voice (`sommus engine talk <voice>`) wins over [talk]
+    voice; a name means assets/voices/<name>.wav; "" means the model's own default voice."""
+    try:
+        chosen = (data_dir / "talk-voice").read_text().strip()
+    except OSError:
+        chosen = ""
+    name = chosen or (DEFAULT_VOICE if configured is None else configured)
+    if not name:
+        return None
+    named = VOICES_DIR / f"{name}.wav"
+    return str(named) if named.exists() else (name if Path(name).exists() else None)
+
+
+def voices() -> list[str]:
+    return sorted(p.stem for p in VOICES_DIR.glob("*.wav"))
+
 
 # One thread for every MLX call (ear and mouth): MLX work from several threads at once is asking for trouble.
 _MLX = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sommus-mlx")
@@ -598,8 +621,49 @@ def build(
             if text:
                 yield TranscriptionFrame(text, self._user_id, time_now_iso8601())
 
-    class ChatterboxTTS(TTSService):
-        """Text to speech on the Mac with Resemble AI's Chatterbox Turbo (MLX), one sentence at a time."""
+    class WhisperSTT(SegmentedSTTService):
+        """Speech to text on the Mac with Whisper (MLX), live mode's ear: it has heard his voice for months, and the
+        wake check already loads the same model (mlx_whisper keeps one copy), so the ear costs no extra memory."""
+
+        def __init__(self, model_name: str, **kwargs):
+            super().__init__(settings=STTSettings(model=model_name, language=None), **kwargs)
+            from sommus.interfaces.voice import Transcriber
+
+            self._transcriber = Transcriber(model_name)
+            self._model = None  # set once warm: the wake check waits for it
+
+        @property
+        def wants_wav_segments(self) -> bool:
+            return False
+
+        @property
+        def segment_sample_rate(self) -> int:
+            return MIC_RATE
+
+        async def start(self, frame: StartFrame):
+            await super().start(frame)
+            if self._model is None:
+                await on_mlx(self._transcriber.warm_up)
+                self._model = self._transcriber
+
+        def _transcribe(self, audio: np.ndarray) -> str:
+            return self._transcriber.transcribe(audio).strip()
+
+        async def run_stt(self, audio: bytes):
+            samples = from_int16(audio)
+            if len(samples) < MIC_RATE * 0.2:
+                return
+            try:
+                text = await on_mlx(self._transcribe, samples)
+            except Exception as e:
+                yield ErrorFrame(error=f"Whisper: {e}")
+                return
+            if text:
+                yield TranscriptionFrame(text, self._user_id, time_now_iso8601())
+
+    class LocalTTS(TTSService):
+        """Text to speech on the Mac with an mlx-audio model (Pocket TTS by default, Chatterbox works too), one
+        sentence at a time, in the voice of a reference WAV (`[talk] voice`)."""
 
         def __init__(self, model_name: str, voice: str | None, **kwargs):
             super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=OUT_RATE,
@@ -619,7 +683,16 @@ def build(
 
         def _speak(self, text: str) -> list[np.ndarray]:
             extra = {"ref_audio": self._voice} if self._voice else {}
-            return [np.asarray(r.audio, dtype=np.float32) for r in self._model.generate(text=text, **extra)]
+            rate = int(getattr(self._model, "sample_rate", OUT_RATE) or OUT_RATE)
+            out = []
+            for r in self._model.generate(text=text, **extra):
+                audio = np.asarray(r.audio, dtype=np.float32).reshape(-1)
+                if rate != OUT_RATE:
+                    from scipy.signal import resample_poly
+
+                    audio = resample_poly(audio, OUT_RATE, rate).astype(np.float32)
+                out.append(audio)
+            return out
 
         async def run_tts(self, text: str, context_id: str):
             await self.start_tts_usage_metrics(text)
@@ -629,7 +702,7 @@ def build(
                     yield TTSAudioRawFrame(audio=to_int16(audio), sample_rate=OUT_RATE, num_channels=1,
                                            context_id=context_id)  # fmt: skip
             except Exception as e:
-                yield ErrorFrame(error=f"Chatterbox: {e}")
+                yield ErrorFrame(error=f"{self._name}: {e}")
 
     class Screen(FrameProcessor):
         """Between the ear and the model: the PIN, the sleep phrase and "that's all" never reach the model."""
@@ -709,7 +782,7 @@ def build(
         settings=OpenAILLMService.Settings(model=model, system_instruction=system),
     )
     keep_signatures(llm._client.chat.completions)
-    tts = ChatterboxTTS(mouth_model, mouth_voice)
+    tts = LocalTTS(mouth_model, mouth_voice)
 
     async def handle_call(params: FunctionCallParams):
         name, args = params.function_name, dict(params.arguments or {})
@@ -728,7 +801,7 @@ def build(
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
     )
-    ear = ParakeetSTT(ear_model)
+    ear = WhisperSTT(ear_model) if "whisper" in ear_model else ParakeetSTT(ear_model)
     screen_step = Screen()
     pipeline = Pipeline(
         [
@@ -865,7 +938,8 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         from sommus.interfaces.wakeword import WakeWord
 
         voice_gain = float(config.section("voice").get("barge_in_mic_gain", 2.0))
-        duplex = DuplexAudio(gain=voice_gain, beat_file=cfg.data_dir / "live.heartbeat" if as_live else None)
+        duplex = DuplexAudio(gain=voice_gain, beat_file=cfg.data_dir / "live.heartbeat" if as_live else None,
+                             give_up_code=1 if as_live else 75)  # fmt: skip
         duplex.start()
         source, sink = DuplexSource(duplex), DuplexSink(duplex)
         voice_settings = config.section("voice")
@@ -895,7 +969,7 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         brain_spec=settings.get("brain", DEFAULT_BRAIN),
         ear_model=settings.get("ear", DEFAULT_EAR),
         mouth_model=settings.get("mouth", DEFAULT_MOUTH),
-        mouth_voice=settings.get("voice") or None,
+        mouth_voice=voice_path(cfg.data_dir, settings.get("voice")),
         system=system,
         declarations=declarations(api_tools),
         wake=wake,

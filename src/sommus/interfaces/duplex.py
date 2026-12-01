@@ -85,8 +85,14 @@ class DuplexAudio:
     through at about half the level of the plain microphone, which makes speech from across the room
     harder to detect. The captured signal is scaled back up before anyone sees it."""
 
-    def __init__(self, gain: float = 2.0, beat_file: Path | None = None, pause_for_media: bool = True):
+    def __init__(
+        self, gain: float = 2.0, beat_file: Path | None = None, pause_for_media: bool = True, give_up_code: int = 75
+    ):
         self.gain = gain
+        # Exit code when the audio engine won't come back: 75 makes the wrapper wait 2 minutes (meant for a closed
+        # lid with no mic); `sommus talk` on the always-on Air uses 1, a restart in 5 s: on 2026-12-01 a
+        # "player did not see an IO cycle" mid-conversation left it silent for 2 minutes and looked dead.
+        self.give_up_code = give_up_code
         self.beat_file = beat_file  # touched while mic audio flows: the wrapper script restarts us if it goes stale
         # While Netflix, YouTube, Spotify... play, echo cancellation is off: it makes the Mac's volume dip and
         # return (2026-11-18). Sommus keeps listening with the plain mic; barge-in needs its name then anyway.
@@ -180,7 +186,7 @@ class DuplexAudio:
                 failed_rounds += 1
                 if failed_rounds >= 2:
                     sys.stderr.write("The audio engine won't come back: restarting Sommus live.\n")
-                    os._exit(75)
+                    os._exit(self.give_up_code)
                 continue
             want_vp = want_voice_processing(state.feed(media.other_audio_playing()), self.conversation_open)
             if want_vp == self.voice_processing:
@@ -226,7 +232,7 @@ class DuplexAudio:
             elif time.monotonic() - self._rebuilt_at >= STALL_SECONDS:  # give a fresh engine time to deliver
                 if action == "exit":
                     sys.stderr.write("No microphone audio, even from a fresh engine: restarting Sommus live.\n")
-                    os._exit(75)
+                    os._exit(self.give_up_code)
                 rebuilds += 1
                 self._rebuilt_at = time.monotonic()
                 sys.stderr.write(f"No microphone audio for {quiet:.0f} s: rebuilding the audio engine.\n")

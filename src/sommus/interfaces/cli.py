@@ -609,16 +609,27 @@ def voice_engine(data_dir: Path) -> str:
     return chosen if chosen in ENGINES else "gemini"
 
 
-def set_engine(name: str | None) -> None:
-    """`sommus engine [gemini|talk]`: show or switch the voice; a running `sommus live` restarts into it (~10 s)."""
+def set_engine(name: str | None, extra: list[str] | None = None) -> None:
+    """`sommus engine [gemini|talk [voice]]`: show or switch the voice; a running `sommus live` restarts into it
+    (~10 s). `sommus engine talk butler-female` also picks the own voice's speaker (assets/voices)."""
     import subprocess
+
+    from sommus.interfaces import talk
 
     cfg = config.load()
     if not name:
-        print(f"voice engine: {voice_engine(cfg.data_dir)}  (switch: sommus engine gemini|talk)")
+        current = (cfg.data_dir / "talk-voice").read_text().strip() if (cfg.data_dir / "talk-voice").exists() else ""
+        print(
+            f"voice engine: {voice_engine(cfg.data_dir)} · own voice: {current or talk.DEFAULT_VOICE}"
+            f"  (switch: sommus engine gemini | sommus engine talk [{'|'.join(talk.voices())}])"
+        )
         return
     if name not in ENGINES:
         raise SystemExit(f"Unknown engine {name!r}: use one of {', '.join(ENGINES)}.")
+    if name == "talk" and extra:
+        if extra[0] not in talk.voices():
+            raise SystemExit(f"Unknown voice {extra[0]!r}: use one of {', '.join(talk.voices())}.")
+        (cfg.data_dir / "talk-voice").write_text(extra[0] + "\n")
     (cfg.data_dir / "voice-engine").write_text(name + "\n")
     restarted = False
     for pid in live_pids(subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout):
@@ -1832,7 +1843,7 @@ def main() -> None:
 
             asyncio.run(talk.run(args.file, args.out, args.fake_tools))
         elif args.command == "engine":
-            set_engine(args.tool_name)
+            set_engine(args.tool_name, args.tool_args)
         elif args.command == "eval":
             asyncio.run(run_eval(args.live, args.only))
         elif args.command == "pin":

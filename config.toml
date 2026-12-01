@@ -210,7 +210,8 @@ memory_limit_mb = 3000               # restart live (5 s, never mid-conversation
 # `sommus talk`, Sommus's own voice (beta, 2026-12-01): `sommus engine talk` on the Air runs it in live's place,
 # `sommus engine gemini` goes back. Study guide: vault "Sommus — How Voice Works".
 brain = "gemini:gemini-flash-lite-latest"   # free chat model; or "groq:<model>" with GROQ_API_KEY in .env
-voice = ""                           # "" = Chatterbox's default voice · or a WAV of a voice to clone
+voice = "butler"                     # assets/voices/<name>.wav (butler, butler-female) · "" = the model's own
+# ear = "mlx-community/whisper-small.en-mlx"   mouth = "mlx-community/pocket-tts"   (the defaults, 2026-12-01)
 idle_seconds = 20                    # the conversation closes after this long quiet
 memory_limit_mb = 4500               # measured on the Air: 3.1 GB peak with all the models loaded
 

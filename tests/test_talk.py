@@ -188,3 +188,17 @@ async def test_a_turn_with_nothing_said_never_reaches_the_model():
     talk.keep_signatures(completions)
     stream = await completions.create(stream=True, messages=[{"role": "system", "content": "be brief"}])
     assert [chunk async for chunk in stream] == [] and sent == []
+
+
+def test_voices_are_named_files_and_the_local_choice_wins(tmp_path):
+    assert {"butler", "butler-female"} <= set(talk.voices())
+    assert talk.voice_path(tmp_path, None).endswith("assets/voices/butler.wav")  # the default
+    assert talk.voice_path(tmp_path, "") is None  # the model's own voice
+    (tmp_path / "talk-voice").write_text("butler-female\n")
+    assert talk.voice_path(tmp_path, "butler").endswith("butler-female.wav")
+    (tmp_path / "talk-voice").write_text("nobody\n")
+    assert talk.voice_path(tmp_path, "butler") is None
+
+
+def test_the_own_voice_hears_with_whisper_and_speaks_with_pocket():
+    assert "whisper" in talk.DEFAULT_EAR and "pocket" in talk.DEFAULT_MOUTH
