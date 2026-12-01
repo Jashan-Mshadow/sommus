@@ -410,7 +410,11 @@ class SpeechDetector:
             self._model = load_silero_vad()
         import torch
 
-        return float(self._model(torch.from_numpy(chunk), SAMPLE_RATE).item())
+        # inference_mode: Silero keeps its state between calls, and with gradients on each call's state held the
+        # whole history before it. 22 KB a call, ~31 calls a second: `sommus live` reached 19 GB in 7 hours on
+        # the 8 GB Air and pushed it into 9 GB of swap (2026-12-01).
+        with torch.inference_mode():
+            return float(self._model(torch.from_numpy(chunk), SAMPLE_RATE).item())
 
     def reset(self) -> None:
         self.buffer: list[np.ndarray] = []

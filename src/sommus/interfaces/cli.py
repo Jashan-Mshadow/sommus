@@ -1106,6 +1106,13 @@ async def live_chat() -> None:
         if (raised := raise_mic_input()) is not None:
             console.print(f"[dim]Mic input was at {raised}%, turned up to {MIN_MIC_INPUT}%.[/]")
         reader.start()
+        from sommus.interfaces import memguard
+
+        memguard.MemoryGuard(
+            cfg.data_dir / "memory.log",
+            float(settings.get("memory_limit_mb", 2000)),
+            busy=lambda: engine_io.conversation_open or engine_io.speaking,
+        ).start()
         pumping = asyncio.create_task(pump())
         following = asyncio.create_task(follow_server_sleep()) if use_server else None
         while True:

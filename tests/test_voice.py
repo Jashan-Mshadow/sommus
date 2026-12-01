@@ -518,3 +518,29 @@ def test_smart_turn_pads_short_audio_in_front():
     assert len(window) == 8 * 16000 and window[0] == 0 and window[-1] == 1
     long = np.arange(10 * 16000, dtype=np.float32)
     assert turn.last_window(long)[-1] == long[-1] and len(turn.last_window(long)) == 8 * 16000
+
+
+def test_silero_runs_without_gradients_so_its_state_cant_grow_forever():
+    """With gradients on, each call's state held every call before it: 22 KB a call, 19 GB in 7 hours (2026-12-01)."""
+    import torch
+
+    seen = []
+
+    def model(chunk, rate):
+        seen.append(torch.is_inference_mode_enabled())
+        return torch.tensor(0.1)
+
+    detector = voice.SpeechDetector()
+    detector._model = model
+    assert detector.probability(np.zeros(voice.CHUNK, dtype=np.float32)) == pytest.approx(0.1)
+    assert seen == [True]
+
+
+def test_memory_guard_reads_this_process_and_waits_for_a_quiet_moment():
+    from sommus.interfaces import memguard
+
+    assert memguard.footprint_mb() > 10
+    assert memguard.over_limit(2500, 2000, busy=False)
+    assert not memguard.over_limit(2500, 2000, busy=True)  # mid-conversation: later
+    assert not memguard.over_limit(1500, 2000, busy=False)
+    assert not memguard.over_limit(9999, 0, busy=False)  # 0 turns it off
