@@ -650,9 +650,28 @@ def live_pids(ps_output: str) -> list[int]:
     return found
 
 
+def keep_mac_awake() -> bool:
+    """The always-on Mac must not idle-sleep. Both its power profiles say "sleep after 1 minute", and what had
+    kept it up was the Claude app while sessions ran on it: once they ended, the Air slept twice in 6 minutes and
+    Sommus went deaf (2026-12-01). `caffeinate -i -w <pid>` holds it awake (lid open, plugged in or not) and lets
+    go when this process ends. [live] keep_awake = false turns it off."""
+    if not config.section("live").get("keep_awake", True):
+        return False
+    try:
+        subprocess.Popen(
+            ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return True
+
+
 async def live_chat() -> None:
     """Talk to Sommus through Gemini Live: say "Hey Sommus", then talk like you would to a person — interrupt
     it, change your mind mid-sentence. Sommus keeps the wake word, the tools, the PIN and the rules."""
+    keep_mac_awake()
     if voice_engine(config.load().data_dir) == "talk":
         from sommus.interfaces import talk
 

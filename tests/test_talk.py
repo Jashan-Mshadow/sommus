@@ -202,3 +202,12 @@ def test_voices_are_named_files_and_the_local_choice_wins(tmp_path):
 
 def test_the_own_voice_hears_with_whisper_and_speaks_with_pocket():
     assert "whisper" in talk.DEFAULT_EAR and "pocket" in talk.DEFAULT_MOUTH
+
+
+def test_live_keeps_the_always_on_mac_awake(monkeypatch):
+    from sommus.interfaces import cli
+
+    started = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda args, **kw: started.append(args))
+    assert cli.keep_mac_awake()
+    assert started[0][:3] == ["/usr/bin/caffeinate", "-i", "-w"] and started[0][3] == str(cli.os.getpid())

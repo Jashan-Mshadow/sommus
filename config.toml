@@ -203,6 +203,7 @@ style = ""                                    # how it speaks; "" for the voice'
 awake_seconds = 60                   # the session closes (and stops sending audio) after this long quiet
                                      # (30 meant saying the wake word again mid-conversation; 2026-11-03)
 interrupt_sensitivity = "low"        # "high": any sound cuts it off · "low": it takes clear speech
+keep_awake = true                    # live holds the Mac awake (caffeinate -i); its power settings say 1 minute
 memory_limit_mb = 3000               # restart live (5 s, never mid-conversation) past this: a fresh one is ~1.7 GB
                                      # on the Air; a leak once took it to 19 GB and 9 GB of swap (2026-12-01)
 
