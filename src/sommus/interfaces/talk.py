@@ -894,10 +894,14 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
     # The mouth loads first, while Hugging Face may still download: Whisper's warm-up switches the whole process to
     # offline once its own model is cached (voice.quiet_hugging_face), and on the Air that left Pocket TTS, not yet
     # downloaded, unable to load: replies of 0 s (2026-12-01).
+    import mlx.core as mx
     from mlx_audio.tts.utils import load_model
 
     from sommus.interfaces.live import declarations, in_class
 
+    # MLX keeps freed GPU buffers for reuse, and the ear and mouth together held ~4.3 GB at the peak on the 8 GB
+    # Air (2026-12-01). A small cache hands them back; the models themselves are unchanged.
+    mx.set_cache_limit(int(settings.get("mlx_cache_mb", 256)) * 1024 * 1024)
     mouth = await on_mlx(load_model, settings.get("mouth", DEFAULT_MOUTH))
 
     gate = Gate(idle_seconds=float(settings.get("idle_seconds", 20)))
