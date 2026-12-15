@@ -20,6 +20,7 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [13](0013-echo-cancellation-steps-aside-for-media.md) | Echo cancellation steps aside while another app plays sound |
 | [14](0014-own-model-nightly.md) | Own small model: nightly data pipeline now, the fine-tune when the hardware exists |
 | [15](0015-voice-id-shadow-database.md) | Voice ID starts as a shadow database |
+| [16](0016-events-not-clocks.md) | Events instead of clocks: how nudges work today, the event bus, the attention step, retiring fixed slots |
 | [17](0017-phrases-before-pins-and-night-quiet.md) | Sleep phrases are checked before PINs; night means no sound on the Mac |
 | [18](0018-learning-on-the-spot.md) | Learning on the spot: facts saved at once and confirmed in a few words |
 | [19](0019-people-and-the-stranger-protocol.md) | People learnt on the spot (local embeddings, calibrated threshold) and the stranger protocol |

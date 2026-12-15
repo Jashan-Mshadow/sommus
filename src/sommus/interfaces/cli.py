@@ -1886,6 +1886,10 @@ def main() -> None:
             asyncio.run(talk.run(args.file, args.out, args.fake_tools))
         elif args.command == "engine":
             set_engine(args.tool_name, args.tool_args)
+        elif args.command == "eval" and args.tool_name == "attention":
+            from sommus import attention  # free: plain rules against evals/attention.toml, no model
+
+            print(attention.run_eval().report())
         elif args.command == "eval":
             asyncio.run(run_eval(args.live, args.only))
         elif args.command == "pin":
