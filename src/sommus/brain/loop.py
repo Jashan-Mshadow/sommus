@@ -19,7 +19,7 @@ from typing import Any
 
 import anthropic
 
-from sommus import costs, devices, people, scenes, status, supplements, wakeup
+from sommus import costs, devices, people, scenes, status, stress, supplements, wakeup
 from sommus.brain import budget as spending
 from sommus.brain import campus, diary, fastpath, hidden, learning
 from sommus.brain import nodes as nodes_mod
@@ -310,6 +310,7 @@ class Brain:
         # Who is asking, when the people store recognised them (people.py): "guest" limits the tools in code.
         # None means nobody was identified: then the PIN is the guard, as before.
         self.speaker_level: str | None = None
+        self.stress = stress.Tracker(config_module.section("stress"))  # off unless [stress] enabled = true
 
     def _start_turn(self, text: str) -> int:
         return self.store.start_turn(text, getattr(self, "source", ""))  # bare test brains have no source
@@ -483,6 +484,7 @@ class Brain:
         # An older diary day that this request seems to be about rides on the request itself, after the cached
         # prefix: the system prompt stays byte-for-byte the same and the note costs only its own few tokens.
         recalled = diary.recall_note(self.cfg.diary_path, text) if self.cfg.diary_path else ""
+        recalled += self._stress_note(text)
         self.messages.append({"role": "user", "content": stamp(self._from_channel(text)) + recalled})
         usage, reply, status, steps = Usage(), [], "error", 0
 
@@ -723,6 +725,18 @@ class Brain:
             now=now,
             long=long,
         )
+
+    def _stress_note(self, text: str) -> str:
+        """Opt-in ([stress] enabled): a note on the request when he seems stressed (stress.py). Never on the cached
+        system prompt, never shown anywhere else."""
+        tracker = getattr(self, "stress", None)
+        if tracker is None or not tracker.enabled:
+            return ""
+        try:
+            schedule = campus.cached(campus.schedule_path()) if campus.schedule_path().exists() else None
+            return tracker.note(self.store, schedule, campus.todo_path(), datetime.now(), self.cfg.user, text)
+        except Exception:
+            return ""  # a guess must never break a turn
 
     def _learning(self, text: str) -> fastpath.Match | None:
         learner = getattr(self, "learner", None)  # bare test brains have none
