@@ -49,6 +49,9 @@ camera = [
     "opencv-python-headless>=4.10",
     "ultralytics>=8.3",
 ]
+vision = [
+    "mlx-vlm>=0.8.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
