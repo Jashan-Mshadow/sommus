@@ -169,3 +169,65 @@ def parse_report(text: str, scheduled: Iterable[str]) -> list[str] | None:
 
 def say_names(names: Sequence[str]) -> str:
     return _join([SPOKEN.get(c, c) for c in names])
+
+
+# ---- supplements as events (docs/decisions/0016): "you're in the kitchen and haven't had your multivitamin" ----
+# Behind `[supplements] events = true` (off by default). The clock slots above stay in the code; with events on
+# they stop unless `clock_too = true`, so nothing is nudged twice.
+
+EVENT_LEAD_HOURS = 3.0  # a slot's items count as due from this long before its clock time, until the day ends
+MOMENT_ROOMS = {"kitchen"}
+MOMENT_SAID = {"kitchen": "You're in the kitchen", "eat": "You just sat down to eat"}
+
+
+def due_by_event(
+    slots: Sequence[dict], now: datetime, taken: set[str], done: set[str], lead_hours: float = EVENT_LEAD_HOURS
+) -> list[tuple[dict, list[str]]]:
+    """(slot, what it still lacks) for slots whose time is near or past today and that weren't nudged yet."""
+    out = []
+    for slot in slots:
+        at = brief.due_at(slot["at"], now.date(), now.tzinfo)
+        if now < at - timedelta(hours=lead_hours) or key_for(slot, now) in done:
+            continue
+        if lacking := missing(slot["items"], taken):
+            out.append((slot, lacking))
+    return out
+
+
+def spoken_moment(moment: str, lacking: Sequence[str]) -> str:
+    """ "You're in the kitchen and haven't had your multivitamin yet." """
+    lead = MOMENT_SAID.get(moment, "By the way")
+    return f"{lead} and haven't had your {_join([SPOKEN.get(c, c) for c in lacking])} yet."
+
+
+class SupplementWatcher:
+    """Listens for the moments (in the kitchen, sat down to eat) and publishes `SupplementDue` for what's missing.
+    Whether and how it is said is attention.py's call, not this one's."""
+
+    def __init__(self, bus, settings: dict, read_log, clock=datetime.now, done: set[str] | None = None):
+        from sommus import events
+
+        self.bus, self.settings, self.read_log, self.clock = bus, settings, read_log, clock
+        self.done: set[str] = done if done is not None else set()
+        self.enabled = bool(settings.get("events", False)) and bool(settings.get("enabled", True))
+        bus.subscribe(events.EnteredRoom, self.on_moment)
+        bus.subscribe(events.SatDownToEat, self.on_moment)
+
+    async def on_moment(self, event) -> None:
+        from sommus import events
+
+        if not self.enabled:
+            return
+        moment = "eat" if isinstance(event, events.SatDownToEat) else event.room.lower()
+        if moment != "eat" and moment not in MOMENT_ROOMS:
+            return
+        now = self.clock()
+        try:
+            taken = taken_on(self.read_log(), now.date())
+        except OSError:
+            return
+        for slot, lacking in due_by_event(self.settings.get("slots", []), now, taken, self.done):
+            self.done.add(key_for(slot, now))
+            await self.bus.publish(
+                events.SupplementDue(items=tuple(lacking), reason=spoken_moment(moment, lacking), source="supplements")
+            )

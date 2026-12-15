@@ -179,3 +179,53 @@ def run_eval(path: Path = EVAL_PATH) -> EvalResult:
         else:
             result.wrong.append((case["name"], want, got.route.value, got.why))
     return result
+
+
+# ------------------------------------------------------------------------------------- events to words to routes
+
+
+def line_for(event: events.Event) -> str:
+    """What a person next to him would say about this event. '' for events that aren't said."""
+    match event:
+        case events.ObjectDropped(label=label):
+            return f"Hey, you dropped your {label}." if label else "Hey, you dropped something."
+        case events.DeviceOnRoomEmpty(device=device):
+            return f"You left the {device or 'plug'} on."
+        case events.SupplementDue(reason=reason, items=items):
+            return reason or f"Supplements: {', '.join(items)} not logged yet."
+        case events.PersonEntered(name=name) if name:
+            return f"Welcome back, {name}."
+    return ""
+
+
+class Responder:
+    """Subscribes to the events that can be said, asks `decide`, and hands the line to `deliver(route, line, event)`
+    (speak through the herald, or Telegram). `later` lines wait for the next time he talks to Sommus; every
+    decision goes to `log` with its reason."""
+
+    KINDS = (events.ObjectDropped, events.DeviceOnRoomEmpty, events.SupplementDue, events.PersonEntered)
+
+    def __init__(self, bus: events.EventBus, state, deliver, log=print, keep_later: int = 5):
+        self.state, self.deliver, self.log = state, deliver, log
+        self.later: list[str] = []
+        self.keep_later = keep_later
+        self.decisions: list[tuple[str, Decision]] = []
+        for kind in self.KINDS:
+            bus.subscribe(kind, self.on_event)
+
+    async def on_event(self, event: events.Event) -> None:
+        line = line_for(event)
+        if not line:
+            return
+        decision = decide(situation_for(event, **self.state()))
+        self.decisions.append((event.kind, decision))
+        self.log(f"Attention: {event.kind} → {decision.route} ({decision.why})")
+        if decision.route is Route.LATER:
+            self.later = [*self.later, line][-self.keep_later :]
+        elif decision.route in (Route.SPEAK, Route.TELEGRAM):
+            await self.deliver(decision.route, line, event)
+
+    def take_later(self) -> list[str]:
+        """The lines that waited, oldest first, cleared once taken (said at the start of his next turn)."""
+        waiting, self.later = self.later, []
+        return waiting

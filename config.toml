@@ -276,6 +276,9 @@ days = { Tue = "Day 1", Wed = "Day 2", Sat = "Day 1", Sun = "Day 2" }
 # and only within window_minutes of the slot's time. Item names: multivitamin, hair gummies, fish oil, k2+d3,
 # creatine, magnesium, bodyarmor. Schedule confirmed with Jashan 2026-11-09; the clock times are defaults.
 enabled = true
+# events = true: nudge at moments (in the kitchen, sat down to eat: supplements.SupplementWatcher, needs the
+# camera adapter) instead of at the slot times below, which then stop unless clock_too = true. Off until tested.
+events = false
 log = "Nutrition/Supplement Log.md"
 window_minutes = 120
 slots = [

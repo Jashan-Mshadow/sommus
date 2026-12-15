@@ -797,6 +797,8 @@ class Server:
         settings = config.section("supplements")
         if not settings.get("enabled") or not settings.get("slots"):
             return
+        if settings.get("events") and not settings.get("clock_too"):
+            return  # supplements come from moments now (supplements.SupplementWatcher), not the clock
         done = set(self.state.get("supplements", []))
         due = supplements.slots_due(settings["slots"], now, int(settings.get("window_minutes", 120)), done)
         if not due:
