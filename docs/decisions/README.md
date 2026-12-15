@@ -27,3 +27,4 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [20](0020-stress-from-context-opt-in.md) | A stress guess from context, opt-in, never from one sentence |
 | [21](0021-camera-adapter-local-yolo.md) | The camera adapter: local YOLO (51 fps on the M5), a tracker, rules to events |
 | [22](0022-gemini-live-sees-but-proactive-audio-does-not-filter.md) | Gemini Live can see at 1 fps; its proactive audio answered 5 of 5 lines not meant for it |
+| [23](0023-talk-fast-path-early-tool-start.md) | Talk starts quick tools at once through the fast path: 2.39 s to 0.63 s |
