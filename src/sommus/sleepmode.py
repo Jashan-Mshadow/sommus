@@ -123,6 +123,29 @@ def alike(text: str, phrase: str, other: str = "") -> bool:
     return not other or score(text, other)[1] <= similarity
 
 
+LOOSE_SIMILARITY = 0.5  # for `resembles`: a phrase typed or heard a little wrong is still not a PIN
+
+
+def resembles(text: str) -> bool:
+    """Is `text` the sleep or the wake phrase, in either state, or close to one with its digits right?
+
+    Not a state change (that is `Sleep.command`): this is the guard that keeps a phrase away from everything else.
+    Both phrases contain a PIN word and digits, so without it the wake phrase typed while awake, or either phrase
+    typed while a PIN was expected, counted as a wrong PIN towards the lockout (2026-12-15), and a phrase that
+    changed nothing was passed on to the model like any other message."""
+    if not text or len(text) > MAX_LENGTH or not re.search(r"\d", _canonical(_tokens(text))):
+        return False
+    for kind in ("sleep", "wake"):
+        phrase = os.environ.get(PHRASE_ENV[kind], "").strip()
+        if phrase:
+            digits_ok, similarity = score(text, phrase)
+            if digits_ok and similarity >= LOOSE_SIMILARITY:
+                return True
+        elif matches(text, os.environ.get(HASH_ENV[kind], "")):
+            return True
+    return False
+
+
 class Sleep:
     """The sleep flag for one machine (its `data/sleep.json`) and the phrases that change it."""
 

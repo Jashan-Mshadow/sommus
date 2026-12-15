@@ -95,10 +95,19 @@ class RemoteGate:
     def expecting(self) -> bool:
         return self._expecting
 
+    def is_phrase(self, text: str) -> bool:
+        from sommus import sleepmode
+
+        return sleepmode.resembles(text)
+
     def claims(self, text: str) -> bool:
+        if self.is_phrase(text):
+            return False
         return self._expecting or self._pending is not None or pin.mentions_pin(text)
 
     def attempt(self, text: str) -> str | None:
+        if self.is_phrase(text):
+            return None  # the sleep or wake phrase is never sent as a PIN, so it can't count towards the lockout
         state = self._brain.post_sync("/live/pin", {"text": text})
         return state.get("answer") if state else "The server didn't answer, so the PIN wasn't checked."
 

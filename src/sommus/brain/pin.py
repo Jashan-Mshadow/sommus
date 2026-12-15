@@ -121,6 +121,12 @@ def set_pin(data_dir: Path, pin: str) -> None:
     path.chmod(0o600)
 
 
+def _resembles_phrase(text: str) -> bool:
+    from sommus import sleepmode
+
+    return sleepmode.resembles(text)
+
+
 VOUCH_SECONDS = 90  # a voice-matched request: long enough for a slow turn (calendar ~30 s), no longer
 
 
@@ -131,8 +137,11 @@ class Gate:
         tools: set[str] | frozenset[str],
         unlock_minutes: float = 10,
         clock: Callable[[], float] = time.monotonic,
+        is_phrase: Callable[[str], bool] | None = None,
     ):
         self.path = data_dir / PIN_FILE
+        # The sleep and wake phrases hold a PIN word and digits: they are never a PIN attempt (2026-12-15).
+        self.is_phrase = is_phrase or _resembles_phrase
         self.tools = frozenset(tools)
         self.unlock_seconds = unlock_minutes * 60
         self.clock = clock
@@ -167,6 +176,8 @@ class Gate:
         """Whether a message that is nothing but a number is a PIN. Only when one is expected or named:
         otherwise "one" (an answer to "which one?") was swallowed without a reply, and "2026" counted
         as a wrong PIN towards the lockout."""
+        if self.is_phrase(text):
+            return False
         return self.expecting or mentions_pin(text)
 
     @property
@@ -199,7 +210,7 @@ class Gate:
     def attempt(self, text: str) -> str | None:
         """None if the message isn't a PIN. '' if it's the start of one and more digits are expected.
         Otherwise the spoken reply: unlocked, wrong, or locked out."""
-        if not self.active:
+        if not self.active or self.is_phrase(text):
             return None
         pin = spoken_digits(text, least=1 if not self.unlocked else 4)
         if pin is None:

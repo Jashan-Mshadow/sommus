@@ -242,10 +242,15 @@ def screen(text: str, *, expecting_pin: bool, is_phrase: Callable[[str], bool] |
     text = text.strip()
     if not text:
         return Heard("drop", "", "nothing heard")
-    if expecting_pin or pin.mentions_pin(text):
-        return Heard("pin", text)
+    # The phrase first: it holds a PIN word and digits, and checked second it went to the PIN check (2026-12-15).
     if is_phrase is not None and is_phrase(text):
         return Heard("sleep", text)
+    from sommus import sleepmode
+
+    if sleepmode.resembles(text):
+        return Heard("drop", "", "a sleep or wake phrase that changes nothing")
+    if expecting_pin or pin.mentions_pin(text):
+        return Heard("pin", text)
     if DISMISS.match(text):
         return Heard("dismiss", text)
     return Heard("model", text)

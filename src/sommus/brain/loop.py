@@ -391,6 +391,15 @@ class Brain:
                 self.store.finish_turn(turn_id, answer, "ok", "fastpath", Usage())
                 yield TurnDone(Usage(), 0.0, 0)
                 return
+        if self.gate.is_phrase(text):
+            # A sleep or wake phrase that changed nothing (the wake phrase while awake): never a PIN attempt, and a
+            # secret, so it never reaches the model or the log either.
+            turn_id = self._start_turn("[phrase]")
+            answer = "That looks like a sleep or wake phrase, so I kept it to myself. Nothing changed."
+            yield TextDelta(answer)
+            self.store.finish_turn(turn_id, answer, "ok", "phrase", Usage())
+            yield TurnDone(Usage(), 0.0, 0)
+            return
         if self.gate.active:
             given, rest = split_pin(text)
             if given and not rest and not self.gate.claims(text):

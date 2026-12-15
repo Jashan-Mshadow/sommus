@@ -1029,6 +1029,8 @@ async def live_chat() -> None:
     async def heard_pin(audio: np.ndarray) -> None:
         conversation = state["conversation"]
         text = await asyncio.to_thread(transcriber.transcribe, audio, "digits")
+        if text and await phrase_heard(text):
+            return  # the sleep phrase said while a PIN was expected: it sleeps, and it isn't a wrong PIN
         answer = brain.gate.attempt(text) if text else None
         if answer is None or answer == "":
             return  # not digits, or the first part of a PIN said in pieces
@@ -1205,6 +1207,15 @@ async def live_chat() -> None:
                 if not handle_command(typed, brain, hub, store):
                     break
                 continue
+            # The phrase first: the wake phrase holds a PIN word and digits, and checked after the PIN it counted
+            # as a wrong PIN, twice, then locked the PIN for 5 minutes (2026-12-15).
+            if typed and await phrase_heard(typed, spoken=False):
+                continue
+            if sleeper.asleep:  # hard sleep: Return and typing do nothing either; only the wake phrase does
+                continue
+            if typed and sleepmode.resembles(typed):
+                console.print("[dim]  (that's a sleep or wake phrase: nothing to change, so it went nowhere)[/]")
+                continue
             given, _ = pin.split_pin(typed)
             if typed and given and brain.gate.claims(typed):
                 answer = brain.gate.attempt(typed) or ""
@@ -1217,10 +1228,6 @@ async def live_chat() -> None:
                     await state["conversation"].send_text(
                         f"[Sommus: PIN accepted; personal actions unlocked. Now do: {pending or 'his last request'}]"
                     )
-                continue
-            if typed and await phrase_heard(typed, spoken=False):
-                continue
-            if sleeper.asleep:  # hard sleep: Return and typing do nothing either; only the wake phrase does
                 continue
             if state["conversation"] is None:
                 await open_conversation(first=typed or None)
