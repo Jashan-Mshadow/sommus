@@ -817,7 +817,15 @@ async def live_chat() -> None:
         asyncio.create_task(asyncio.to_thread(voice_id.embed, np.random.default_rng(0).normal(0, 0.01, 24000)))
 
     tools = live.declarations(api_tools)
-    system = live.instructions(cfg.name, cfg.user, settings.get("style", ""), settings.get("persona", "butler"))
+
+    def fresh_system() -> str:
+        """Built for every session, not once at start: live runs for days, and the instructions hold the date and
+        time ("When this conversation began it was ..."), whether it's night, and the diary's last day."""
+        return live.instructions(
+            cfg.name, cfg.user, settings.get("style", ""), settings.get("persona", "butler"),
+            recent=live.recent_context(cfg.diary_path),
+        )  # fmt: skip
+
     loop = asyncio.get_running_loop()
     mic: asyncio.Queue[np.ndarray] = asyncio.Queue()
     reader = live.MicReader(engine_io, lambda chunk: loop.call_soon_threadsafe(mic.put_nowait, chunk))
@@ -907,7 +915,7 @@ async def live_chat() -> None:
             # quota won't get better by waiting, so those stop at once.
             try:
                 context = client.aio.live.connect(
-                    model=model, config=live.live_config(system, tools, voice_name, sensitivity, handle)
+                    model=model, config=live.live_config(fresh_system(), tools, voice_name, sensitivity, handle)
                 )
                 live_session = await asyncio.wait_for(context.__aenter__(), 15)
                 break

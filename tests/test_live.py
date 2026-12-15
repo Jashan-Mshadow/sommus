@@ -420,3 +420,37 @@ async def test_a_short_answer_right_after_sommus_spoke_is_a_follow_up(tmp_path):
     conv.last_spoke = live.time.monotonic()
     assert conv.overheard_reason("peek", "yes") is None
     await hub.__aexit__(None, None, None)
+
+
+def test_instructions_hold_the_time_his_name_and_last_time(tmp_path):
+    from datetime import date, datetime
+
+    from sommus.brain import diary
+    from sommus.brain.diary import Entry, FollowUp
+
+    path = tmp_path / "Diary.md"
+    diary.save(path, [Entry(date(2026, 12, 14), "He did 2 of 4 ECE 105 practice finals.",
+                            [FollowUp("Ask if the third practice final went better")])])  # fmt: skip
+    recent = live.recent_context(path, date(2026, 12, 15))
+    assert recent.startswith("Yesterday: He did 2 of 4") and "third practice final" in recent
+    said = live.instructions("Sommus", "Jashan", now=datetime(2026, 12, 15, 14, 0), recent=recent)
+    assert "Tuesday, December 15, 2026, 2:00 PM" in said and "Use his name now and then" in said
+    assert "What you remember from last time: Yesterday" in said
+    assert live.recent_context(None) == ""
+
+
+def test_talk_lines_never_repeat_back_to_back():
+    from sommus.interfaces import talk
+
+    said = [talk.pick_line("wake", talk.WAKE_REPLIES) for _ in range(20)]
+    assert all(a != b for a, b in zip(said, said[1:], strict=False))
+
+
+def test_the_moment_note_says_the_time_and_night(monkeypatch):
+    from datetime import datetime
+
+    from sommus import night
+
+    monkeypatch.setattr(night, "FORCED", None)
+    assert live.moment_note(datetime(2026, 12, 15, 14, 5)) == "[Now: Tuesday, December 15, 2:05 PM.] "
+    assert "It's night" in live.moment_note(datetime(2026, 12, 15, 2, 5))

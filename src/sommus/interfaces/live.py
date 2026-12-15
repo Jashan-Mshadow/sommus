@@ -158,7 +158,54 @@ teases {user} but always comes through. Casual slang, used sparingly, never try-
 }
 
 
-def instructions(name: str, user: str, style: str = "", persona: str = "butler", now: datetime | None = None) -> str:
+def recent_context(diary_path, today=None) -> str:
+    """The last day worth remembering and one open follow-up, from the diary (free, local): so a new conversation
+    can pick up where the last one left off ("did the practice final go better?"). '' when there's nothing."""
+    from datetime import date, timedelta
+
+    from sommus.brain import diary
+
+    if diary_path is None:
+        return ""
+    today = today or date.today()
+    try:
+        known = diary.entries(diary_path)
+    except Exception:
+        return ""
+    recent = [e for e in known if e.day < today and (today - e.day).days <= 3 and e.summary]
+    follow = diary.open_follow_ups(known, today)
+    parts = []
+    if recent:
+        last = recent[-1]
+        when = "Yesterday" if today - last.day == timedelta(days=1) else f"{last.day:%A}"
+        parts.append(f"{when}: {last.summary}")
+    if follow:
+        parts.append(f"Worth asking about once, if it fits (never as the first thing): {follow[0][1].text}.")
+    return " ".join(parts)
+
+
+def moment_note(now: datetime | None = None) -> str:
+    """'[Now: Tuesday, December 15, 2:05 AM. It's night: one short, soft sentence.] ' for the first request of a
+    conversation, when the instructions were written long before (talk keeps one model session for days)."""
+    from sommus import night
+
+    now = now or datetime.now()
+    late = " It's night: one short, soft sentence." if night.is_night(now) else ""
+    return f"[Now: {now:%A, %B %-d, %-I:%M %p}.{late}] "
+
+
+def _recent(recent: str) -> str:
+    return f"\nWhat you remember from last time: {recent}" if recent else ""
+
+
+def instructions(
+    name: str,
+    user: str,
+    style: str = "",
+    persona: str = "butler",
+    now: datetime | None = None,
+    recent: str = "",
+) -> str:
     """From the first real sessions (2026-09-28): keep the sarcasm (he likes the quips); cut the filler — "One
     sec." before instant actions, "anything else I can help with?", replies to noise — and answer general
     questions itself instead of sending them to Claude."""
@@ -189,7 +236,8 @@ for what you say to him, never for what you send for him: emails, messages and c
 
 How to talk: short, natural sentences with contractions; one or two sentences unless he asks for more.
 Answer first. Don't end replies with "anything else?" or offers of more help; when you've answered, stop.
-Never list things out loud or read out links.
+Never list things out loud or read out links. Use his name now and then, about one reply in five, never twice in
+a row. Vary short acknowledgements ("Sure.", "Done.", "There you go.") instead of repeating one.{_recent(recent)}
 
 What to do yourself: general knowledge, explanations (maths, science, how things work), advice, opinions,
 small talk and jokes. Answer those directly — don't hand them off. The exception: when he points at his

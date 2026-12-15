@@ -42,7 +42,19 @@ AHEAD_SECONDS = 0.15  # audio handed to the speaker ahead of real time: little, 
 HOLD_SECONDS = 1.2  # ask_sommus slower than this gets a holding line
 BRAIN_SLIPPED = "Sorry, sir, my brain slipped. Say that again?"
 START_SECONDS = 300.0  # model download + load before the first word can be heard
-HOLDING_LINES = ("One sec.", "Just a moment.", "Checking.", "Give me a second.")
+HOLDING_LINES = ("One sec.", "Just a moment.", "Checking.", "Give me a second.", "On it.", "Bear with me.")
+WAKE_REPLIES = ("Yes, sir?", "Sir?", "I'm here.", "Go on.", "Listening.", "Mm?")
+_last_line: dict[str, str] = {}
+
+
+def pick_line(kind: str, options: tuple[str, ...]) -> str:
+    """One of a few short lines, never the one said last time for the same moment: one fixed line felt static."""
+    import random
+
+    choices = [o for o in options if o != _last_line.get(kind)] or list(options)
+    _last_line[kind] = random.choice(choices)
+    return _last_line[kind]
+
 
 # Free brains with an OpenAI-compatible endpoint: one code path for both. "gemini:<model>" uses the AI Studio key
 # Sommus already has; "groq:<model>" needs GROQ_API_KEY (free, no card).
@@ -499,6 +511,8 @@ def build(
     from pipecat.transports.base_transport import TransportParams
     from pipecat.utils.time import time_now_iso8601
 
+    from sommus.interfaces.live import moment_note
+
     params = TransportParams(
         audio_in_enabled=True,
         audio_in_sample_rate=MIC_RATE,
@@ -732,7 +746,10 @@ def build(
                 timings.clear()
                 timings["stopped"] = time.monotonic()
             if isinstance(frame, TranscriptionFrame):
+                fresh = gate.fresh
                 if await self.heard_text(frame.text):
+                    if fresh:  # the first request of a conversation carries the time (the instructions are old)
+                        frame.text = moment_note() + frame.text
                     await self.push_frame(frame, direction)
                 return
             await self.push_frame(frame, direction)
@@ -743,10 +760,12 @@ def build(
             timings.clear()
             timings["stopped"] = time.monotonic()
             if not request:
-                await self.push_frame(TTSSpeakFrame("Yes, sir?"), FrameDirection.DOWNSTREAM)
+                await self.push_frame(TTSSpeakFrame(pick_line("wake", WAKE_REPLIES)), FrameDirection.DOWNSTREAM)
                 return
+            fresh = gate.fresh
             if await self.heard_text(request):
-                append = LLMMessagesAppendFrame(messages=[{"role": "user", "content": request}], run_llm=True)
+                content = (moment_note() if fresh else "") + request
+                append = LLMMessagesAppendFrame(messages=[{"role": "user", "content": content}], run_llm=True)
                 await self.push_frame(append, FrameDirection.DOWNSTREAM)
 
         async def heard_text(self, text: str) -> bool:
@@ -812,7 +831,7 @@ def build(
         if name == "ask_sommus":
             done, _ = await asyncio.wait({work}, timeout=HOLD_SECONDS)
             if not done:  # a slow lookup gets a holding line, not silence
-                await tts.queue_frame(TTSSpeakFrame(HOLDING_LINES[int(time.time()) % len(HOLDING_LINES)]))
+                await tts.queue_frame(TTSSpeakFrame(pick_line("hold", HOLDING_LINES)))
         reply = await work
         show(f"    {reply[:200]}")
         await params.result_callback({"result": reply})
