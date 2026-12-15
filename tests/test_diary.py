@@ -169,8 +169,15 @@ async def test_a_quiet_day_costs_nothing(tmp_path):
     assert written.entry is None and model.requests == []
 
 
-async def test_the_brain_keeps_one_system_prompt_and_puts_recall_on_the_request(tmp_path):
+async def test_the_brain_keeps_one_system_prompt_and_puts_recall_on_the_request(tmp_path, monkeypatch):
     from sommus.brain.loop import Brain
+
+    class Frozen(date):  # the sample days are from November: pin the clock so the test doesn't age out
+        @classmethod
+        def today(cls):
+            return TODAY
+
+    monkeypatch.setattr(diary, "date", Frozen)
 
     path = tmp_path / "Diary.md"
     sample(path)
