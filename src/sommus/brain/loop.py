@@ -21,7 +21,7 @@ import anthropic
 
 from sommus import costs, devices, scenes, status, supplements, wakeup
 from sommus.brain import budget as spending
-from sommus.brain import campus, diary, fastpath, hidden
+from sommus.brain import campus, diary, fastpath, hidden, learning
 from sommus.brain import nodes as nodes_mod
 from sommus.brain.nodes import NodeHub
 from sommus.brain.permissions import Tier
@@ -305,6 +305,8 @@ class Brain:
         self.wakeups = None  # the server's WakeUps (wakeup.py): set by Server, so a ringing alarm hears him
         # Moves a fast-path match to the device that should do it (devices.route, set by the server).
         self.route: Callable[[fastpath.Match], fastpath.Match] | None = None
+        # "Remember that...", "what do you know about me", "forget that": free, and confirmed at once (learning.py).
+        self.learner = learning.Learner(cfg.user)
 
     def _start_turn(self, text: str) -> int:
         return self.store.start_turn(text, getattr(self, "source", ""))  # bare test brains have no source
@@ -413,7 +415,10 @@ class Brain:
                 async for event in self._pin_entered(answer, rest, confirm):
                     yield event
                 return
-        self._asked = text
+        earlier, self._asked = getattr(self, "_asked", ""), text
+        if learning.is_correction(text):  # "no, I meant...": a training example for his own model, then as usual
+            with contextlib.suppress(Exception):
+                learning.keep_correction(self.cfg.data_dir, earlier, self.last_reply(), text)
         self._read_outside = None
         # Without a schedule file, class questions keep going to Claude Code's calendar lookup.
         classes = self._campus if campus.schedule_path().exists() else None
@@ -421,6 +426,7 @@ class Brain:
             self._supplement_report(text)
             or self._cost_question(text)
             or self._status_question(text)
+            or self._learning(text)
             or fastpath.currency(text)  # "16,000 USD in CAD": free rates, not a model call
             or self._phone_open(text)  # "open TikTok" into the iPhone: the phone, not the Mac or ask_claude
             or self._phone_quick(text)  # playlist, alarm, Focus from the iPhone: $0 (each cost ~8¢ on 2026-11-29)
@@ -714,6 +720,12 @@ class Brain:
             now=now,
             long=long,
         )
+
+    def _learning(self, text: str) -> fastpath.Match | None:
+        learner = getattr(self, "learner", None)  # bare test brains have none
+        if learner is None or not self.cfg.memory_path:
+            return None
+        return learner.match(text, spoken=getattr(self, "_voice", False))
 
     def _status_question(self, text: str) -> fastpath.Match | None:
         """ "How's Sommus doing?", "system status": answered from the log and the node list, free."""
@@ -1057,6 +1069,8 @@ class Brain:
                 self.hub.caller = self  # a scene's steps run through this brain (scenes.py)
             result = await self.hub.call(name, input)
             blocks, output, is_error, decision = result.blocks, result.text, result.is_error, "ran"
+            if (learner := getattr(self, "learner", None)) is not None:
+                learner.saw_tool(name, output, is_error)
             if name in UNTRUSTED_TOOLS:
                 if self._read_outside is None:
                     self._read_outside = name

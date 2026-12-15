@@ -68,7 +68,9 @@ def system_prompt(
     if cfg.memory_path:
         remembering = (
             f"\n- When {cfg.user} tells you something lasting about himself, his routines or how he wants things "
-            'done, or says "remember", save it with `remember` as one short sentence, then carry on. Don\'t save '
+            'done, or says "remember", save it with `remember` as one short sentence, at once, and say so in a few '
+            'natural words ("Got it.", "Okay, noted."), varied, then carry on. When he corrects you about something '
+            "lasting (a name, a preference, how he wants a thing done), remember the corrected version. Don't save "
             "one-off requests, things already listed below, or anything secret. If a remembered fact is wrong or "
             "out of date, `forget` it (and remember the new one)."
         )
