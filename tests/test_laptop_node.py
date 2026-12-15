@@ -57,6 +57,8 @@ EXPECTED_TIERS = {
     "ble_plug_status": "read",
     "set_quiet": "reversible",
     "lock_screen": "reversible",
+    "list_people": "read",
+    "forget_person": "destructive",
     "sleep_display": "reversible",
     "quit_app": "destructive",
     "sleep_computer": "destructive",

@@ -25,7 +25,20 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sommus import activity, brief, config, devices, night, phone_more, scenes, sleepmode, status, supplements, wakeup
+from sommus import (
+    activity,
+    brief,
+    config,
+    devices,
+    night,
+    phone_more,
+    scenes,
+    sleepmode,
+    status,
+    stranger,
+    supplements,
+    wakeup,
+)
 from sommus.brain import campus, diary, fastpath
 from sommus.brain.later import Later
 from sommus.brain.loop import Brain, Notice, TextDelta, ToolFinished, ToolStarted, TurnDone
@@ -642,6 +655,12 @@ class Server:
         if data == "wake:up":
             stopped = await self.wakeups.stop("the Telegram button") if self.wakeups else ""
             return stopped or "That alarm is already off."
+        if (who := stranger.parse_button(data)) is not None:
+            # The stranger protocol runs on the Mac with the camera; the answer goes back there (stranger.py).
+            if self.hub.tier("stranger_answer") is None:
+                return "The camera side isn't running, so there's nobody to let in."
+            result = await self.hub.call("stranger_answer", {"visit_id": who[0], "answer": who[1]})
+            return result.text
         pending = self.state.get("supp_pending") or {}
         if data == "supp:skip":
             self.state["supp_pending"] = {}

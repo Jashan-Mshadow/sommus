@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 from typing import Any
 
@@ -101,6 +102,18 @@ class Bot:
                     "inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]
                 }
             await self.call("sendMessage", chat_id=chat, text=chunk, **extra)
+
+    async def photo(
+        self, chat: int, jpeg: bytes, caption: str, buttons: list[list[tuple[str, str]]] | None = None
+    ) -> None:
+        """One picture with a caption and buttons (the stranger protocol). The bytes are sent and not kept."""
+        form: dict[str, Any] = {"chat_id": str(chat), "caption": caption[:1000]}
+        if buttons:
+            keyboard = [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]
+            form["reply_markup"] = json.dumps({"inline_keyboard": keyboard})
+        response = await self.http.post("/sendPhoto", data=form, files={"photo": ("seen.jpg", jpeg, "image/jpeg")})
+        if not response.json().get("ok"):
+            raise TelegramError(f"Telegram rejected sendPhoto: {response.json().get('description')}")
 
     async def button(self, callback: dict, log) -> None:
         """A tap on an inline button: stop the spinner, take the buttons away, and say what `on_button` answers."""

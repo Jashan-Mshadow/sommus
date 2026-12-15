@@ -242,6 +242,39 @@ def set_quiet(on: bool, until_morning: bool = False) -> str:
     return "Quiet mode on: nudges go to Telegram." if on else "Quiet mode off: I'll speak up on the Mac again."
 
 
+def _people():
+    from sommus import config, people
+
+    return people.People(config.ROOT / "data" / "people")
+
+
+@tool(READ)
+def list_people() -> str:
+    """The people Sommus knows by face or voice (kept only on this Mac): names, who they are to Jashan, and their
+    level (owner, known, guest)."""
+    known = list(_people().people.values())
+    if not known:
+        return "Nobody yet. Sommus learns people when Jashan introduces them or answers a stranger alert."
+    return "\n".join(
+        f"- {p.name}" + (f" ({', '.join(p.aliases)})" if p.aliases else "") + f": {p.level}, last seen {p.last_seen}"
+        for p in known
+    )
+
+
+@tool(DESTRUCTIVE)
+def forget_person(who: str) -> str:
+    """Delete a person Sommus knows by face or voice: their name, level and every face and voice sample. For
+    "forget my sister", "forget Raj".
+
+    Args:
+        who: Their name or who they are to Jashan ("sister", "Raj").
+    """
+    gone = _people().forget(who)
+    if gone is None:
+        raise ToolError(f"Nobody called '{who}' is stored.")
+    return f"Forgot {gone.name}: every face and voice sample is deleted."
+
+
 @tool(REVERSIBLE)
 def lock_screen() -> str:
     """Lock the screen immediately. Apps keep running; unlocking needs the password or Touch ID."""

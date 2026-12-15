@@ -22,3 +22,4 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [15](0015-voice-id-shadow-database.md) | Voice ID starts as a shadow database |
 | [17](0017-phrases-before-pins-and-night-quiet.md) | Sleep phrases are checked before PINs; night means no sound on the Mac |
 | [18](0018-learning-on-the-spot.md) | Learning on the spot: facts saved at once and confirmed in a few words |
+| [19](0019-people-and-the-stranger-protocol.md) | People learnt on the spot (local embeddings, calibrated threshold) and the stranger protocol |

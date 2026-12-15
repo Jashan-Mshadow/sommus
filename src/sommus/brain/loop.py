@@ -19,7 +19,7 @@ from typing import Any
 
 import anthropic
 
-from sommus import costs, devices, scenes, status, supplements, wakeup
+from sommus import costs, devices, people, scenes, status, supplements, wakeup
 from sommus.brain import budget as spending
 from sommus.brain import campus, diary, fastpath, hidden, learning
 from sommus.brain import nodes as nodes_mod
@@ -307,6 +307,9 @@ class Brain:
         self.route: Callable[[fastpath.Match], fastpath.Match] | None = None
         # "Remember that...", "what do you know about me", "forget that": free, and confirmed at once (learning.py).
         self.learner = learning.Learner(cfg.user)
+        # Who is asking, when the people store recognised them (people.py): "guest" limits the tools in code.
+        # None means nobody was identified: then the PIN is the guard, as before.
+        self.speaker_level: str | None = None
 
     def _start_turn(self, text: str) -> int:
         return self.store.start_turn(text, getattr(self, "source", ""))  # bare test brains have no source
@@ -1056,6 +1059,12 @@ class Brain:
             )
         elif (reason := self._outside_says(name)) is not None:
             output, is_error, decision = reason, True, "blocked"
+        elif not people.tool_allowed(getattr(self, "speaker_level", None), name):
+            output, is_error, decision = (
+                f"Not for guests: only music, sound, lights and the fan. Ask {self.cfg.user}.",
+                True,
+                "blocked",
+            )
         elif self._needs_pin(name, input):
             output, is_error, decision = self.gate.locked_message(self.cfg.user), True, "needs_pin"
             if self.gate.pin_set:

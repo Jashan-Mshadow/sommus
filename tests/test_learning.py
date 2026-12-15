@@ -154,3 +154,8 @@ async def test_a_correction_is_kept_as_a_training_example(tmp_path):
     rows = [json.loads(line) for line in (tmp_path / "training" / "corrections.jsonl").read_text().splitlines()]
     assert rows[0]["asked"] == "close that tab" and rows[0]["reply"] == "Closed YouTube."
     assert rows[0]["correction"] == "no, I meant the Gmail one"
+
+
+@pytest.mark.parametrize("said", ["forget my sister", "forget my friend's face", "forget me"])
+def test_forgetting_a_person_is_left_to_the_people_tools(said):
+    assert learning.Learner().match(said) is None

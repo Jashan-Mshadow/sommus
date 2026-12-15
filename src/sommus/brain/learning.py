@@ -59,6 +59,10 @@ NOT_A_FACT = re.compile(
     r"^(?:to |when |what |how |if |who |where |why |which |the time |me |it\b|this\??$|that\??$)", re.I
 )
 MIN_FACT_WORDS = 3
+PEOPLE_WORDS = {
+    "sister", "brother", "friend", "mom", "mum", "dad", "cousin", "roommate", "girlfriend", "boyfriend", "partner",
+    "classmate", "teammate", "guest", "aunt", "uncle", "grandma", "grandpa", "face", "voice", "me", "him", "her",
+}  # fmt: skip
 
 ACKS = ("Got it.", "Okay, got it.", "Noted.", "Right, I'll remember that.", "Understood.", "Got it, sir.")
 ALREADY = ("I already knew that.", "Already noted.", "That one I had.")
@@ -180,6 +184,8 @@ class Learner:
             return Match("forget_last", "forget", {"words": self.last}, phrase=self.forgot)
         if m := FORGET_WORDS.match(text):
             words = re.sub(r"^(?:about|my|the)\s+", "", m.group("words").strip(), flags=re.I)
+            if set(words.lower().split()) & PEOPLE_WORDS:
+                return None  # "forget my sister" is a person (the Mac's people store): the model picks forget_person
             if len(words.split()) >= 1 and not words.endswith("?"):
                 return Match("forget", "forget", {"words": words}, phrase=self.forgot)
         return None
