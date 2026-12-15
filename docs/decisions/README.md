@@ -19,3 +19,5 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [12](0012-small-mac-actions-wait-for-the-mac.md) | Small Mac actions wait for the Mac to wake; nothing else does |
 | [13](0013-echo-cancellation-steps-aside-for-media.md) | Echo cancellation steps aside while another app plays sound |
 | [14](0014-own-model-nightly.md) | Own small model: nightly data pipeline now, the fine-tune when the hardware exists |
+| [15](0015-voice-id-shadow-database.md) | Voice ID starts as a shadow database |
+| [17](0017-phrases-before-pins-and-night-quiet.md) | Sleep phrases are checked before PINs; night means no sound on the Mac |

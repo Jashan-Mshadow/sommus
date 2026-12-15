@@ -806,4 +806,9 @@ class Transcriber:
 
 
 def chime(path: str) -> None:
+    """A short system sound. None at night (sommus/night.py): a wake-word false trigger chimed while he slept."""
+    from sommus import night
+
+    if night.now_quiet():
+        return
     subprocess.Popen(["afplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

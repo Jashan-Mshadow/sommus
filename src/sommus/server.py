@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sommus import activity, brief, config, devices, phone_more, scenes, sleepmode, status, supplements, wakeup
+from sommus import activity, brief, config, devices, night, phone_more, scenes, sleepmode, status, supplements, wakeup
 from sommus.brain import campus, diary, fastpath
 from sommus.brain.later import Later
 from sommus.brain.loop import Brain, Notice, TextDelta, ToolFinished, ToolStarted, TurnDone
@@ -605,6 +605,8 @@ class Server:
         changed = self.sleep.command(str(body.get("text", "")), "Mac")
         if changed:
             self.log(f"Hard sleep: {'on' if changed == 'sleep' else 'off'} (Mac)")
+            if changed == "wake" and night.is_night():  # the Mac makes no sound at night: confirm here, silently
+                await self.tell("Awake. (It's night, so I said nothing out loud.)")
         return {"changed": changed, "asleep": self.sleep.asleep}
 
     async def live_gate(self, body: dict) -> dict[str, Any]:
@@ -627,9 +629,13 @@ class Server:
     async def tell(self, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
         if not self.bot or self.sleep.asleep:
             return
+        silent = night.is_night()  # at night his phone doesn't buzz either: it waits on the lock screen
         for chat in self.bot.allowed:
             with contextlib.suppress(Exception):
-                await (self.bot.say(chat, text, buttons) if buttons else self.bot.say(chat, text))
+                if silent:
+                    await self.bot.say(chat, text, buttons, silent=True)
+                else:
+                    await (self.bot.say(chat, text, buttons) if buttons else self.bot.say(chat, text))
 
     async def button_pressed(self, data: str) -> str:
         """A tap on a Telegram button under a nudge. "Took them" logs what the last supplement nudge listed."""

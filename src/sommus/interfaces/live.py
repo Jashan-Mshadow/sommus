@@ -162,9 +162,16 @@ def instructions(name: str, user: str, style: str = "", persona: str = "butler",
     """From the first real sessions (2026-09-28): keep the sarcasm (he likes the quips); cut the filler — "One
     sec." before instant actions, "anything else I can help with?", replies to noise — and answer general
     questions itself instead of sending them to Claude."""
+    from sommus import night
+
     voice = f" Speak with {style}." if style else ""
     character = PERSONAS.get(persona, persona).format(user=user)
     moment = now or datetime.now()
+    if night.is_night(moment):
+        voice += (
+            " It's night and he may be in bed: answer in one short, soft sentence, with no jokes and no questions"
+            " back, unless he asks for more."
+        )
     return f"""You are {name}, {user}'s personal assistant, talking with him out loud on his MacBook.{voice}
 
 When this conversation began it was {moment:%A, %B %-d, %Y, %-I:%M %p} where he is. Trust that over your own idea

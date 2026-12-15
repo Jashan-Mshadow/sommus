@@ -234,6 +234,17 @@ class Heard:
     reason: str = ""
 
 
+def night_quiet() -> bool:
+    from sommus import night
+
+    return night.now_quiet()
+
+
+def unlocked_reply(reply: str) -> bool:
+    """The PIN worked: he's waiting on that answer, so it is said even at night (short)."""
+    return reply.startswith("Unlocked")
+
+
 def screen(text: str, *, expecting_pin: bool, is_phrase: Callable[[str], bool] | None = None) -> Heard:
     """The PIN and the sleep phrase stay between this Mac and Sommus's server: never sent to the chat model."""
     from sommus.brain import pin
@@ -748,7 +759,8 @@ def build(
                 log(outcome="woke from hard sleep" if woke else "hard asleep: ignored")
                 if woke:
                     show("[awake]")
-                    await self.push_frame(TTSSpeakFrame("I'm back, sir."), FrameDirection.DOWNSTREAM)
+                    if not night_quiet():  # at night waking makes no sound: the screen line is the confirmation
+                        await self.push_frame(TTSSpeakFrame("I'm back, sir."), FrameDirection.DOWNSTREAM)
                 else:
                     gate.closing = True
                 return False
@@ -765,7 +777,9 @@ def build(
             reply = await on_heard(heard) if on_heard is not None else None
             if heard.kind == "dismiss":
                 gate.closing = True
-            if reply:
+            if reply and heard.kind in ("pin", "sleep") and night_quiet() and not unlocked_reply(reply):
+                show(f"[{reply}]")  # night: a lockout or "going dark" line stays on the screen, not the speakers
+            elif reply:
                 await self.push_frame(TTSSpeakFrame(reply), FrameDirection.DOWNSTREAM)
             return False
 

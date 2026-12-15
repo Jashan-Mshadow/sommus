@@ -207,25 +207,37 @@ def notify(title: str, message: str) -> str:
 
 
 @tool(REVERSIBLE)
-def announce(text: str) -> str:
+def announce(text: str, alarm: bool = False) -> str:
     """Say a short line out loud on the Mac's speakers, in Sommus's voice, right now. For telling Jashan (or
-    whoever is in the room) something when he isn't looking at a screen. Fails when the Mac is muted or quiet
-    mode is on: then don't retry, send it another way.
+    whoever is in the room) something when he isn't looking at a screen. Fails when the Mac is muted, quiet
+    mode is on, or it's night (quiet hours, he's asleep): then don't retry, send it another way.
 
     Args:
         text: One or two short sentences, written the way they should be said.
+        alarm: Only for a wake-up alarm he set himself: rings even at night. Never set it for anything else.
     """
-    return f"Said: {speak.announcer.announce(text)}"
+    return f"Said: {speak.announcer.announce(text, alarm)}"
 
 
 @tool(REVERSIBLE)
-def set_quiet(on: bool) -> str:
+def set_quiet(on: bool, until_morning: bool = False) -> str:
     """Quiet mode: while on, Sommus doesn't speak up on the Mac by itself (class nudges, reminders); they go to
     Telegram instead. Answers to his own questions still speak. Use for "be quiet", "stop announcing things".
 
     Args:
         on: True to keep quiet, False to speak up again.
+        until_morning: He's going to sleep: night quiet starts now and ends by itself in the morning (no sound at
+            all, not even chimes), instead of quiet mode staying on until he lifts it.
     """
+    if on and until_morning:
+        from sommus import night
+
+        until = night.going_to_sleep(night.default_data_dir())
+        return f"Night quiet until {until:%-I:%M %p}: no sound on the Mac, nudges go to Telegram silently."
+    if not on:
+        from sommus import night
+
+        (night.default_data_dir() / night.FLAG).unlink(missing_ok=True)
     speak.announcer.set_quiet(on)
     return "Quiet mode on: nudges go to Telegram." if on else "Quiet mode off: I'll speak up on the Mac again."
 

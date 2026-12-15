@@ -50,8 +50,12 @@ class Announcer:
         else:
             self.flag.unlink(missing_ok=True)
 
-    def why_not(self) -> str:
-        """'' when it's fine to speak, else the reason not to."""
+    def why_not(self, alarm: bool = False) -> str:
+        """'' when it's fine to speak, else the reason not to. `alarm`: a wake-up he set, which rings at night."""
+        from sommus import night
+
+        if not alarm and night.now_quiet():
+            return "it's night (quiet hours), so it goes to Telegram"
         if self.quiet():
             return "quiet mode is on"
         state = macos.volume()
@@ -68,11 +72,11 @@ class Announcer:
 
         return clean_for_speech(text, self.settings.get("say_as", {}))[:MAX_CHARS]
 
-    def announce(self, text: str) -> str:
+    def announce(self, text: str, alarm: bool = False) -> str:
         spoken = self.line(text)
         if not spoken:
             raise NotSpoken("nothing to say")
-        if reason := self.why_not():
+        if reason := self.why_not(alarm):
             raise NotSpoken(reason)
         threading.Thread(target=self._speak, args=(spoken,), daemon=True, name="announce").start()
         return spoken

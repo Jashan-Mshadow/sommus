@@ -400,13 +400,13 @@ class WakeUps:
                 if (doing := await self.busy(now)) and not (self.private_audio and await self.private_audio()):
                     return False, f"busy: {doing}"
         await self._make_audible(a)
-        result = await self._call("announce", {"text": spoken})
+        result = await self._call("announce", {"text": spoken, "alarm": True})
         if result is not None and result.is_error and "quiet mode" in result.text.lower():
             lifted = await self._call("set_quiet", {"on": False})
             if lifted is not None and not lifted.is_error:
                 a.setdefault("restore", {})["quiet"] = True
                 self._save()
-                result = await self._call("announce", {"text": spoken})
+                result = await self._call("announce", {"text": spoken, "alarm": True})
         if result is None:
             return False, "Mac didn't answer"
         if result.is_error:

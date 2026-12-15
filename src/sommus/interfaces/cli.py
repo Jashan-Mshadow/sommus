@@ -714,7 +714,7 @@ async def live_chat() -> None:
         gain=float(voice_settings.get("barge_in_mic_gain", 2.0)), beat_file=cfg.data_dir / "live.heartbeat"
     )
     from sommus import client as remote_brain
-    from sommus import remote, sleepmode
+    from sommus import night, remote, sleepmode
 
     # Hard sleep (sleepmode.py): the server decides; this Mac keeps a copy of the flag so it stays quiet even if
     # the server can't be reached.
@@ -1047,6 +1047,8 @@ async def live_chat() -> None:
                 f"[Sommus: his PIN was accepted on the Mac; personal actions are unlocked for "
                 f"{cfg.unlock_minutes:g} minutes. Now do what he asked: {pending or 'his last request'}]"
             )
+        elif night.now_quiet():  # a wrong PIN or the lockout is never said out loud at night
+            console.print(f"[dim]  {escape(answer)}[/]")
         else:
             await conversation.send_text(f"[Sommus: {answer} Tell him in a few words.]")
 

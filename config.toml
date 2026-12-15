@@ -238,6 +238,17 @@ nudge_minutes = 15               # "ECE 105 lecture in 15 minutes, E2 1792"
 speak = true
 quiet_hours = ["23:00", "07:30"]
 
+[night]
+# No sound at all on the Mac's speakers while he sleeps (sommus/night.py): nudges, reminders, greetings, chimes,
+# lockout messages and hard-sleep confirmations go to Telegram silently (no buzz) or wait for the morning. Answers to
+# a question he asks out loud are still spoken, one short sentence. "Good night" / "I'm going to sleep" (the
+# goodnight scene) starts it early, until the end of the window. Wake-up alarms he set still ring.
+enabled = true
+quiet_hours = ["23:30", "08:00"]
+
+[sleep]
+note_at = "09:00"                # while hard sleep is on: one silent Telegram line a day saying so, not before this
+
 [wakeup]
 # "Wake me up at 7:50" (wakeup.py): said on the Mac even in quiet hours (never during a class or event), and sent to
 # Telegram, every ring. The Mac is turned up to at least `volume` and unmuted for it, then put back. It rings
@@ -325,11 +336,11 @@ alert_until_hour = 23
 # a yes/no is skipped and named, never asked halfway. Phone steps happen only through the Action Button. Edits work
 # without a restart.
 [scenes.goodnight]
-phrases = ["good night", "bedtime", "night night"]
+phrases = ["good night", "bedtime", "night night", "I'm going to sleep", "going to sleep", "I'm going to bed"]
 say = "Goodnight."
 steps = [
     { tool = "plug_off", args = { plug = "lamp" }, fallback = "ble_plug_off", label = "Lamp", done = "lamp off" },
-    { tool = "set_quiet", args = { on = true }, done = "Mac quiet" },
+    { tool = "set_quiet", args = { on = true, until_morning = true }, done = "Mac quiet" },
     { tool = "sleep_display", done = "Mac screen off" },
     { tool = "phone_focus", args = { mode = "Sleep" }, done = "Sleep Focus on" },
 ]

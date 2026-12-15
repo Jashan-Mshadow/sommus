@@ -10,25 +10,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import datetime, time
+from datetime import datetime
 
 from sommus.brain.nodes import NodeHub
+from sommus.night import clock_time, in_quiet_hours  # noqa: F401  (kept importable from here)
 
 SAY_TIMEOUT = 10.0  # a Mac that just fell asleep can hold a request open for minutes: Telegram it instead
-
-
-def clock_time(text: str) -> time:
-    hour, minute = (int(x) for x in text.split(":"))
-    return time(hour, minute)
-
-
-def in_quiet_hours(moment: time, start: time, end: time) -> bool:
-    """[start, end), and it may wrap past midnight (23:00 → 07:30)."""
-    if start == end:
-        return False
-    if start < end:
-        return start <= moment < end
-    return moment >= start or moment < end
 
 
 class Herald:
@@ -53,7 +40,10 @@ class Herald:
         self.quiet_from, self.quiet_until = clock_time(start), clock_time(end)
 
     def quiet(self, now: datetime) -> bool:
-        return in_quiet_hours(now.time(), self.quiet_from, self.quiet_until)
+        """The nudges' own quiet hours, or night (no sound at all while he sleeps: sommus/night.py)."""
+        from sommus import night
+
+        return in_quiet_hours(now.time(), self.quiet_from, self.quiet_until) or night.is_night(now)
 
     def can_speak(self, now: datetime) -> bool:
         return self.enabled and not self.quiet(now) and self.hub.reachable(self.node)
