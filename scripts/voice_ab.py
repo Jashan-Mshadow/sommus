@@ -230,11 +230,12 @@ def main() -> None:
     print(table(rows))
     for engine in ("talk", "live"):
         values = [r["first_audio"] for r in rows if r["engine"] == engine and r.get("first_audio") is not None]
+        failed = sum(1 for r in rows if r["engine"] == engine and not r["ok"])
         if values:
             print(
                 f"{engine}: median first audio {statistics.median(values):.2f} s over {len(values)} "
-                f"(min {min(values):.2f}, max {max(values):.2f}); failed {sum(1 for r in rows if r['engine'] == engine and not r['ok'])}"
-            )  # noqa: E501
+                f"(min {min(values):.2f}, max {max(values):.2f}); failed {failed}"
+            )
 
 
 if __name__ == "__main__":
