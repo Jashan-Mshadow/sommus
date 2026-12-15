@@ -699,10 +699,12 @@ class Brain:
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         requests, fast, dollars = self.store.cost_since(day)
         _, _, month = self.store.cost_since(day.replace(day=1))
+        sleep = Sleep(self.cfg.data_dir)
         return status.report(
             mac_nodes=[n.name for n in self.cfg.nodes if n.where == "mac"],
             reachable=self.hub.reachable,
-            asleep=Sleep(self.cfg.data_dir).asleep,
+            asleep=sleep.asleep,
+            asleep_since=sleep.since,
             requests=requests,
             fast=fast,
             dollars=dollars,

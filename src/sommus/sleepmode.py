@@ -146,6 +146,23 @@ def resembles(text: str) -> bool:
     return False
 
 
+def asleep_for(since: datetime | None, now: datetime) -> str:
+    """ "since Dec 6, 20:47 (9 days)" for status lines; "" when the start is unknown."""
+    if since is None:
+        return ""
+    since, now = since.replace(tzinfo=None), now.replace(tzinfo=None)
+    days = (now.date() - since.date()).days
+    span = "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days"
+    return f"since {since:%b %-d, %H:%M} ({span})"
+
+
+def still_asleep_line(since: datetime | None, now: datetime) -> str:
+    """The once-a-day Telegram line while hard sleep is on: nothing else is sent, so this is how he learns it is
+    still on (it went 9 days unnoticed, Dec 6 to 15). Never names the phrase."""
+    when = asleep_for(since, now) or "for a while"
+    return f"Still in hard sleep {when}. Nothing is spoken or sent until you send the wake phrase."
+
+
 class Sleep:
     """The sleep flag for one machine (its `data/sleep.json`) and the phrases that change it."""
 
@@ -167,6 +184,14 @@ class Sleep:
         asleep = self.path.exists()
         self._seen = (now, asleep)
         return asleep
+
+    @property
+    def since(self) -> datetime | None:
+        """When hard sleep started (the flag file's time), or None when awake or unknown."""
+        try:
+            return datetime.fromisoformat(json.loads(self.path.read_text())["since"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def _set(self, asleep: bool, via: str = "") -> None:
         if asleep:

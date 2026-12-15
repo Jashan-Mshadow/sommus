@@ -88,11 +88,14 @@ class Bot:
     async def whoami(self) -> str:
         return (await self.call("getMe"))["username"]
 
-    async def say(self, chat: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
-        """Send `text`; `buttons` (rows of (label, callback data)) go under the last part, tapped via `button`."""
+    async def say(
+        self, chat: int, text: str, buttons: list[list[tuple[str, str]]] | None = None, silent: bool = False
+    ) -> None:
+        """Send `text`; `buttons` (rows of (label, callback data)) go under the last part, tapped via `button`.
+        `silent`: delivered without a sound or vibration on his phone (night, hard sleep)."""
         chunks = split(text)
         for i, chunk in enumerate(chunks):
-            extra: dict[str, Any] = {}
+            extra: dict[str, Any] = {"disable_notification": True} if silent else {}
             if buttons and i == len(chunks) - 1:
                 extra["reply_markup"] = {
                     "inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]

@@ -104,6 +104,7 @@ def report(
     data_dir: Path,
     now: datetime,
     long: bool = False,
+    asleep_since: datetime | None = None,
 ) -> str:
     """The status, in words. `long` is the Telegram version (one fact per line); the short one is spoken."""
     mac_up = bool(mac_nodes) and all(reachable(name) for name in mac_nodes)
@@ -117,7 +118,9 @@ def report(
         mac = "offline"
     cents = f"{dollars * 100:.0f} cents" if dollars < 1 else f"${dollars:.2f}"
     free = f", {fast} of them free" if requests else ""
-    sleep = "in hard sleep" if asleep else "awake"
+    from sommus.sleepmode import asleep_for
+
+    sleep = f"in hard sleep {asleep_for(asleep_since, now)}".strip() if asleep else "awake"
     if not long:
         verdict = "All good." if mac_up or not mac_nodes else "The server is fine, but the Mac side is down."
         return (

@@ -1803,6 +1803,12 @@ async def service(action: str) -> None:
         pid = background.running_pid(cfg)
         console.print(f"[green]●[/] Running (pid {pid})." if pid else "[dim]○ Not running.[/]")
         console.print(f"[dim]{escape(background.tail(cfg, 12))}[/]")
+        from sommus import sleepmode
+
+        sleep = sleepmode.Sleep(cfg.data_dir)  # this Mac's copy of the flag, mirrored from the server
+        if sleep.asleep:
+            since = sleepmode.asleep_for(sleep.since, datetime.now())
+            console.print(f"[yellow]☾[/] Hard sleep is on {escape(since)}. Only the wake phrase ends it.")
 
 
 def main() -> None:

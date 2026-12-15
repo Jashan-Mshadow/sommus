@@ -276,3 +276,45 @@ def test_the_near_miss_is_reported_without_its_words(tmp_path, monkeypatch):
     assert sleep.which("banana split override 0517") is None
     digits_ok, similarity = sleep.last
     assert digits_ok and similarity < sleepmode.MIN_SIMILARITY
+
+
+async def test_once_a_day_a_silent_line_says_hard_sleep_is_still_on(tmp_path):
+    import json
+    from datetime import datetime
+
+    async with NodeHub((), Policy()) as hub:
+        sommus = Server(config(tmp_path), hub, Store(tmp_path / "t.db"), Phone(), log=lambda _line: None)
+        told = []
+
+        async def fake_bot_say(chat, text, buttons=None, silent=False):
+            told.append((text, silent))
+
+        sommus.bot = SimpleNamespace(allowed={1}, say=fake_bot_say)
+        sommus.sleep.command(SLEEP)
+        flag = json.loads(sommus.sleep.path.read_text())
+        sommus.sleep.path.write_text(json.dumps({**flag, "since": "2026-12-06T20:47:00"}))
+
+        await sommus.still_asleep(datetime(2026, 12, 6, 23, 0))  # the night it went to sleep: he knows
+        await sommus.still_asleep(datetime(2026, 12, 7, 2, 0))  # night: not before 09:00
+        assert told == []
+        await sommus.still_asleep(datetime(2026, 12, 15, 9, 5))
+        await sommus.still_asleep(datetime(2026, 12, 15, 14, 0))  # once a day
+        assert told == [
+            ("Still in hard sleep since Dec 6, 20:47 (9 days). Nothing is spoken or sent until you send the wake "
+             "phrase.", True)
+        ]  # fmt: skip
+        assert SLEEP not in told[0][0] and WAKE not in told[0][0]
+
+
+def test_status_says_since_when_hard_sleep_is_on(tmp_path):
+    from datetime import datetime
+
+    from sommus import status
+
+    said = status.report(
+        mac_nodes=[], reachable=lambda n: True, asleep=True, requests=0, fast=0, dollars=0.0,
+        month_dollars=0.0, cap=10, data_dir=tmp_path, now=datetime(2026, 12, 15, 1, 20),
+        asleep_since=datetime(2026, 12, 6, 20, 47),
+    )  # fmt: skip
+    assert "in hard sleep since Dec 6, 20:47 (9 days)" in said
+    assert sleepmode.asleep_for(None, datetime(2026, 12, 15)) == ""

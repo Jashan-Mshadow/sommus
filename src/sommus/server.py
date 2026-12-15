@@ -951,9 +951,35 @@ class Server:
             self.log(line)
             await self.tell(line)
 
+    async def still_asleep(self, now: datetime) -> None:
+        """Once a day while hard sleep is on, one silent Telegram line saying so. Hard sleep otherwise sends
+        nothing at all, and it stayed on for 9 days without him knowing (Dec 6 to 15). Only from the day after it
+        started, and not before `[sleep] note_at` (default 09:00, after the night's quiet hours)."""
+        if not self.bot:
+            return
+        since = self.sleep.since
+        local = now.replace(tzinfo=None)
+        today = local.date().isoformat()
+        at = brief.due_at(config.section("sleep").get("note_at", "09:00"), local.date(), None)
+        if self.state.get("asleep_note") == today or local < at.replace(tzinfo=None):
+            return
+        if since is not None and since.replace(tzinfo=None).date() >= local.date():
+            return  # went to sleep today: he knows
+        self.state["asleep_note"] = today
+        self._save_state()
+        line = sleepmode.still_asleep_line(since, local)
+        for chat in self.bot.allowed:
+            with contextlib.suppress(Exception):
+                await self.bot.say(chat, line, silent=True)
+        self.log("Hard sleep: sent the daily still-asleep line")
+
     async def scheduler(self) -> None:
         while True:
             if self.sleep.asleep:  # no brief, nudges, reminders, plug timers or diary until woken
+                try:
+                    await self.still_asleep(datetime.now().astimezone())
+                except Exception as e:
+                    self.log(f"Still-asleep note: {type(e).__name__}: {e}")
                 await asyncio.sleep(TICK_SECONDS)
                 continue
             now = datetime.now().astimezone()
