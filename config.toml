@@ -246,6 +246,16 @@ quiet_hours = ["23:00", "07:30"]
 enabled = true
 quiet_hours = ["23:30", "08:00"]
 
+[camera]
+# The room camera (src/sommus/nodes/camera, docs/decisions/0016): off until the Tapo C220 is set up. The RTSP URL has
+# the camera's password in it, so it lives in .env as SOMMUS_CAMERA_URL (rtsp://user:pass@<ip>:554/stream2), never
+# here. Frames stay in memory; only events (text) leave the adapter. Measured on the M5 Pro (2026-12-15): yolo11n
+# 51 fps (6 ms/frame), YOLOE prompt-free 46 fps (12 ms), so 2 fps costs almost nothing.
+enabled = false
+model = "yolo11n.pt"             # or "yoloe-11s-seg-pf.pt": a far larger vocabulary (it knows "glasses")
+fps = 2
+strangers = true                 # the stranger protocol (stranger.py); false = never greet or alert
+
 [stress]
 # Opt-in (stress.py): a guess from context (exams in 3 days, late nights, TODO load, his own words) that adds one
 # note to a request when he seems stressed, so the reply is short and concrete. Never shown to anyone else.

@@ -25,3 +25,4 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [18](0018-learning-on-the-spot.md) | Learning on the spot: facts saved at once and confirmed in a few words |
 | [19](0019-people-and-the-stranger-protocol.md) | People learnt on the spot (local embeddings, calibrated threshold) and the stranger protocol |
 | [20](0020-stress-from-context-opt-in.md) | A stress guess from context, opt-in, never from one sentence |
+| [21](0021-camera-adapter-local-yolo.md) | The camera adapter: local YOLO (51 fps on the M5), a tracker, rules to events |
