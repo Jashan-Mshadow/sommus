@@ -211,3 +211,43 @@ def test_live_keeps_the_always_on_mac_awake(monkeypatch):
     monkeypatch.setattr(cli.subprocess, "Popen", lambda args, **kw: started.append(args))
     assert cli.keep_mac_awake()
     assert started[0][:3] == ["/usr/bin/caffeinate", "-i", "-w"] and started[0][3] == str(cli.os.getpid())
+
+
+@pytest.mark.parametrize(
+    ("said", "tool", "args"),
+    [
+        ("Turn the volume down to 30.", "set_volume", {"level": 30}),
+        ("set brightness to 50", "set_brightness", {"level": 50}),
+        ("pause the music", "media_control", {"action": "pause"}),
+        ("turn off the fan", "plug_off", {"plug": "fan"}),
+    ],
+)
+def test_quick_requests_start_their_tool_without_the_model(said, tool, args):
+    found = talk.quick_match(said)
+    assert found is not None and found.tool == tool and found.args == args
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "what's the capital of Canada",
+        "turn the volume down to 30 and open spotify",
+        "a bit louder",  # relative: needs the current level first
+        "remind me to call home",
+        "read my email",
+    ],
+)
+def test_everything_else_still_goes_to_the_model(said):
+    assert talk.quick_match(said) is None
+
+
+def test_what_a_fast_tool_says():
+    from sommus.interfaces.live import LOCKED, SILENT
+
+    volume = talk.quick_match("volume to 30")
+    from sommus.brain import fastpath
+
+    assert talk.fast_reply(volume, "Volume set to 30%.") == fastpath.say_level("volume", 30)
+    assert talk.fast_reply(volume, SILENT) is None
+    assert talk.fast_reply(volume, LOCKED) == "That needs your PIN."
+    assert talk.fast_reply(talk.quick_match("pause the music"), "Paused.")

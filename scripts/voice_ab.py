@@ -33,6 +33,8 @@ PROMPTS = [
     "What's seventeen times twelve?",
     "Turn the volume down to thirty.",
     "Why is the sky blue? Keep it short.",
+    "Set the brightness to fifty.",
+    "Pause the music.",
 ]
 INTERRUPT_LONG = "Tell me the whole history of the Roman Empire, in detail."
 INTERRUPT_CUT = "Stop. Actually, just tell me what two plus two is."
@@ -62,11 +64,12 @@ HEARD = re.compile(r"you › (.+)")
 TOOLS = re.compile(r"→ (\w+)\(")
 
 
-def run_talk(wav: Path) -> dict:
+def run_talk(wav: Path, fast: bool = False) -> dict:
     out = wav.with_name(wav.stem + ".talk-reply.wav")
     started = time.monotonic()
     done = subprocess.run(
-        ["uv", "run", "--quiet", "sommus", "talk", "--file", str(wav), "--out", str(out), "--fake-tools"],
+        ["uv", "run", "--quiet", "sommus", "talk", "--file", str(wav), "--out", str(out), "--fake-tools"]
+        + (["--fast-path"] if fast else []),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -83,7 +86,7 @@ def run_talk(wav: Path) -> dict:
     reply = f"(heard: {heard.group(1).strip()}; tools: {', '.join(TOOLS.findall(text)) or 'none'})" if heard else ""
     seconds = len(sf.read(out)[0]) / 24_000 if out.exists() else 0.0
     return {
-        "engine": "talk",
+        "engine": "talk-fast" if fast else "talk",
         "first_audio": timings.get("first_audio"),
         "timings": timings,
         "reply_seconds": round(seconds, 2),
@@ -206,14 +209,19 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--only", choices=["talk", "live"])
     parser.add_argument("--interrupt", action="store_true", help="also measure live's interruption handling")
+    parser.add_argument("--fast", action="store_true", help="talk with its fast path on (early tool start)")
+    parser.add_argument("--prompts", help="comma-separated prompt numbers to run, e.g. 4")
     args = parser.parse_args()
     rows: list[dict] = []
+    chosen = {int(n) for n in args.prompts.split(",")} if args.prompts else set(range(len(PROMPTS)))
     for i, prompt in enumerate(PROMPTS):
+        if i not in chosen:
+            continue
         wav = OUT / f"prompt-{i}.wav"
         audio = make_wav(prompt, wav)
         for run in range(args.runs):
             if args.only != "live":
-                row = run_talk(wav) | {"prompt": prompt, "run": run}
+                row = run_talk(wav, fast=args.fast) | {"prompt": prompt, "run": run}
                 rows.append(row)
                 print(json.dumps(row), flush=True)
             if args.only != "talk":
@@ -228,7 +236,7 @@ def main() -> None:
             print(json.dumps(row), flush=True)
     (OUT / "results.json").write_text(json.dumps(rows, indent=1))
     print(table(rows))
-    for engine in ("talk", "live"):
+    for engine in ("talk", "talk-fast", "live"):
         values = [r["first_audio"] for r in rows if r["engine"] == engine and r.get("first_audio") is not None]
         failed = sum(1 for r in rows if r["engine"] == engine and not r["ok"])
         if values:

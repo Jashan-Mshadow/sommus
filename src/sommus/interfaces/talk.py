@@ -246,6 +246,52 @@ class Heard:
     reason: str = ""
 
 
+# ------------------------------------------------------------------- early tool start: the fast path first
+
+# Quick, reversible things the brain's $0 fast path already understands exactly. Said to talk, they went through
+# two model round trips (call the tool, then word the result): 4.5 to 6.5 s on the Pro, against ~2 s for a plain
+# answer (scripts/voice_ab.py, 2026-12-15). With `[talk] fast_path = true` the tool starts the moment the
+# transcript is in, through the same server rules, and a fixed short line is said: no model at all.
+FAST_TOOLS = frozenset({
+    "set_volume", "set_brightness", "media_control", "set_mute", "plug_on", "plug_off", "ble_plug_on", "ble_plug_off",
+})  # fmt: skip
+
+
+def quick_match(text: str):
+    """The fast-path match for `text` when it is one of FAST_TOOLS with fixed arguments, else None. Relative
+    changes ("a bit louder") need the current level first and stay with the model for now."""
+    from sommus.brain import fastpath
+
+    try:
+        found = fastpath.match(text, None, None, None, lambda: {})
+    except Exception:
+        return None
+    if found is None or found.tool not in FAST_TOOLS or found.read_tool or found.delta or found.local:
+        return None
+    return found
+
+
+def fast_reply(found, result: str) -> str | None:
+    """What to say after a fast tool ran. None: say nothing (overheard)."""
+    from sommus.brain import fastpath
+    from sommus.interfaces.live import LOCKED, SILENT
+
+    if result == SILENT:
+        return None
+    if result == LOCKED:
+        return "That needs your PIN."
+    if result.startswith(("That failed", "Didn't", "Error", "Unknown tool")):
+        return result[:160]
+    if found.intent in ("volume", "brightness") and "level" in found.args:
+        return fastpath.say_level(found.intent, int(found.args["level"]))
+    if found.phrase is not None:
+        try:
+            return found.phrase(result)
+        except Exception:
+            pass
+    return pick_line("done", ("Done.", "There you go.", "Sure.", "Done, sir."))
+
+
 def night_quiet() -> bool:
     from sommus import night
 
@@ -472,6 +518,7 @@ def build(
     show: Callable[[str], None] = print,
     log: Callable[..., None] = lambda **_: None,
     sleeper=None,
+    fast_path: bool = False,
 ):
     """The whole voice pipeline, ready to run: returns (PipelineWorker, stop). Imports Pipecat only here, so the
     rest of Sommus (and the 1 GB server) never needs it."""
@@ -792,6 +839,20 @@ def build(
                 runner.last_heard = heard.text
                 if gate.fresh:
                     runner.addressed, gate.fresh = heard.text, False
+                if fast_path and (found := quick_match(heard.text)) is not None:
+                    timings["fast_tool"] = time.monotonic()
+                    result = await runner.run(found.tool, dict(found.args))
+                    timings["fast_done"] = time.monotonic()
+                    reply = fast_reply(found, result)
+                    log(text=heard.text, tools=[found.tool], outcome="fast path: no model")
+                    show(f"  → {found.tool}({', '.join(f'{k}={v!r}' for k, v in found.args.items())}) [fast path]")
+                    if reply:
+                        # the model still sees the exchange, so "a bit more" or "why?" afterwards makes sense
+                        said = [{"role": "user", "content": heard.text}, {"role": "assistant", "content": reply}]
+                        await self.push_frame(LLMMessagesAppendFrame(messages=said, run_llm=False),
+                                              FrameDirection.DOWNSTREAM)  # fmt: skip
+                        await self.push_frame(TTSSpeakFrame(reply), FrameDirection.DOWNSTREAM)
+                    return False
                 return True
             reply = await on_heard(heard) if on_heard is not None else None
             if heard.kind == "dismiss":
@@ -898,7 +959,13 @@ def log_line(path: Path, **fields: Any) -> None:
         f.write(json.dumps(fields) + "\n")
 
 
-async def run(file: str | None = None, out: str | None = None, fake_tools: bool = False, as_live: bool = False) -> None:
+async def run(
+    file: str | None = None,
+    out: str | None = None,
+    fake_tools: bool = False,
+    as_live: bool = False,
+    fast_path: bool | None = None,
+) -> None:
     """`sommus talk`: the wake word, then a conversation with Sommus's own voice, until quiet or "that's all".
     `--file x.wav` says one recorded request instead of the mic and writes the reply to `--out` (no speaker).
 
@@ -1027,6 +1094,7 @@ async def run(file: str | None = None, out: str | None = None, fake_tools: bool 
         wake=wake,
         wake_phrases=wake_phrases,
         wake_transcribe=whisper.transcribe if whisper is not None else None,
+        fast_path=bool(settings.get("fast_path", False)) if fast_path is None else fast_path,
         on_heard=on_heard,
         show=lambda line: console.print(line, markup=False, highlight=False),
         log=log,

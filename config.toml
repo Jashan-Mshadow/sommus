@@ -214,6 +214,7 @@ brain = "gemini:gemini-flash-lite-latest"   # free chat model; or "groq:<model>"
 voice = "butler"                     # assets/voices/<name>.wav (butler, butler-female) · "" = the model's own
 # ear = "mlx-community/whisper-small.en-mlx"   mouth = "mlx-community/pocket-tts"   (the defaults, 2026-12-01)
 idle_seconds = 20                    # the conversation closes after this long quiet
+fast_path = false                    # true: volume, brightness, media, plugs run at once with a fixed line, no model
 memory_limit_mb = 4500               # measured on the Air: 3.1 GB peak with all the models loaded
 
 [deploy]

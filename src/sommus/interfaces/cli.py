@@ -1867,6 +1867,7 @@ def main() -> None:
     parser.add_argument("--file", help="with `talk`: say this WAV instead of using the mic (no speaker)")
     parser.add_argument("--out", help="with `talk --file`: write the spoken reply here")
     parser.add_argument("--fake-tools", action="store_true", help="with `talk`: no server; tools only pretend")
+    parser.add_argument("--fast-path", action="store_true", help="with `talk`: quick tools skip the model")
     args = parser.parse_args()
     load_dotenv(config.ROOT / ".env")
     commands = {
@@ -1883,7 +1884,7 @@ def main() -> None:
         elif args.command == "talk":
             from sommus.interfaces import talk
 
-            asyncio.run(talk.run(args.file, args.out, args.fake_tools))
+            asyncio.run(talk.run(args.file, args.out, args.fake_tools, fast_path=args.fast_path or None))
         elif args.command == "engine":
             set_engine(args.tool_name, args.tool_args)
         elif args.command == "eval" and args.tool_name == "attention":
