@@ -16,8 +16,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-WORKER_MODEL = os.environ.get("SOMMUS_SEARCH_MODEL", "claude-haiku-4-5")
-PRICES = {"claude-haiku-4-5": (1.00, 5.00), "claude-sonnet-5": (2.00, 10.00)}  # $ per million in/out
+WORKER_MODEL = os.environ.get("SOMMUS_SEARCH_MODEL", "claude-haiku-5-5")
+# $ per million in/out
+PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-haiku-4-5": (1.00, 5.00), "claude-sonnet-5": (2.00, 10.00)}
 SEARCH_USD = 0.01
 READ = ToolAnnotations(read_only_hint=True)
 
@@ -69,6 +70,7 @@ def web_search(question: str) -> str:
         # One search: each extra one pulls a fresh page of results into the worker's input.
         tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}],
         messages=[{"role": "user", "content": question}],
+        **({} if WORKER_MODEL == "claude-haiku-4-5" else {"thinking": {"type": "disabled"}}),
     )
     answer = "".join(block.text for block in response.content if block.type == "text").strip()
     # The brain reads this trailer to count the worker's spend in the command's cost, then strips it.

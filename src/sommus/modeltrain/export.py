@@ -16,7 +16,7 @@ from sommus.modeltrain import common
 from sommus.modeltrain.secrets import looks_secret, redact
 
 OUTPUT_CLIP = 300
-INTERNAL_PREFIXES = ("[diary]", "[model-nightly]", "[PIN entered]")
+INTERNAL_PREFIXES = ("[diary]", "[model-nightly]", "[initiative]", "[PIN entered]")
 
 
 @dataclass

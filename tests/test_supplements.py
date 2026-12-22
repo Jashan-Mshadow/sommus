@@ -165,3 +165,42 @@ def test_log_food_adds_a_line_and_says_the_macros_are_not_totalled(tmp_path, mon
     assert "mac and cheese bowl v2, 1 kiwi" in day.read_text() and day.read_text().startswith("---")
     vault.log_food("a banana")
     assert day.read_text().count("ate (noted by Sommus") == 2
+
+
+def ignored(*items, day="2026-11-19"):
+    return {item: {"day": day, "streak": 9} for item in items}
+
+
+async def test_ignored_items_come_once_with_the_last_slot_and_are_never_dropped(server, vault):  # noqa: F811
+    server.state["supp_misses"] = ignored("multivitamin", "hair gummies", "fish oil", "k2+d3")
+    await server.supplement_nudges(datetime(2026, 11, 20, 10, 5, tzinfo=ZONE))
+    assert server.told == [] and server.hub_fake.calls == []  # no ping per slot
+    await server.supplement_nudges(datetime(2026, 11, 20, 18, 2, tzinfo=ZONE))
+    assert len(server.told) == 1 and server.hub_fake.calls == []  # one message, not out loud
+    assert all(name in server.told[0].lower() for name in ("multivitamin", "gummies", "fish oil", "k2"))
+    assert set(server.state["supp_pending"]["items"]) >= {"multivitamin", "fish oil"}  # "Took them" covers them all
+
+
+async def test_yesterdays_held_items_are_not_carried_over(server, vault):  # noqa: F811
+    server.state["supp_held"] = {"day": "2026-11-19", "items": ["multivitamin"]}
+    server.state["supp_misses"] = ignored("fish oil", "k2+d3")
+    await server.supplement_nudges(datetime(2026, 11, 20, 18, 2, tzinfo=ZONE))
+    assert len(server.told) == 1 and "multivitamin" not in server.told[0].lower()
+
+
+async def test_the_mac_being_shut_is_news_once_a_day(server, vault, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from sommus import status
+
+    events = iter(["down", "back", "down", "back", "down"])
+    monkeypatch.setattr(status.presence, "observe", lambda *a: next(events))
+    monkeypatch.setattr(status.presence, "since", datetime(2026, 11, 20, 11, 0), raising=False)
+    monkeypatch.setattr(server.hub, "reachable", lambda _name: False, raising=False)
+    monkeypatch.setattr(server, "tell", server.herald.tell)
+    server.cfg = SimpleNamespace(nodes=[SimpleNamespace(name="laptop", where="mac")])
+    for hour in (12, 13, 14, 15):
+        await server.check_mac(datetime(2026, 11, 20, hour, tzinfo=ZONE))
+    assert len(server.told) == 2 and "offline" in server.told[0] and "back online" in server.told[1]
+    await server.check_mac(datetime(2026, 11, 21, 12, tzinfo=ZONE))
+    assert len(server.told) == 3

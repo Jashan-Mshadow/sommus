@@ -19,7 +19,7 @@ from typing import Any
 
 import anthropic
 
-from sommus import costs, devices, people, scenes, status, stress, supplements, wakeup
+from sommus import costs, devices, initiative, people, scenes, status, stress, supplements, wakeup
 from sommus.brain import budget as spending
 from sommus.brain import campus, diary, fastpath, hidden, learning
 from sommus.brain import nodes as nodes_mod
@@ -254,6 +254,10 @@ SUPPLEMENT_QUESTION = re.compile(
 )
 
 
+def _kind(block: Any) -> str:
+    return block.get("type", "") if isinstance(block, dict) else getattr(block, "type", "")
+
+
 async def _allow(name: str, args: dict[str, Any]) -> bool:
     return True  # full permission (Jashan's choice); the PIN gate and the outside-content rule still apply
 
@@ -282,6 +286,7 @@ class Brain:
         # first word of a plain answer came at ~1.5 s with adaptive thinking, ~0.7 s without.
         self.thinking = {"type": "disabled"} if voice or relay else {"type": "adaptive"}
         self.messages: list[dict[str, Any]] = []
+        self.said_first: list[tuple[datetime, str]] = []  # what was said to him unasked since his last message
         from sommus import config as config_module
 
         self.fast_settings = config_module.section("fastpath")
@@ -478,6 +483,7 @@ class Brain:
             yield Notice(decision.notice)
         self._trim_history()
         self._compact_finished_turns()
+        self._drop_thinking()  # after those two, and a prompt that may have changed: old reasoning no longer fits
         history_len = len(self.messages)
         live = self._voice or time.monotonic() - self._last_turn_at <= LIVE_SECONDS
         self._turn_start = history_len if live and history_len else None
@@ -485,6 +491,7 @@ class Brain:
         # prefix: the system prompt stays byte-for-byte the same and the note costs only its own few tokens.
         recalled = diary.recall_note(self.cfg.diary_path, text) if self.cfg.diary_path else ""
         recalled += self._stress_note(text)
+        recalled += initiative.note_for(self.said_first, datetime.now())
         self.messages.append({"role": "user", "content": stamp(self._from_channel(text)) + recalled})
         usage, reply, status, steps = Usage(), [], "error", 0
 
@@ -977,6 +984,21 @@ class Brain:
                         compacted.append(part)
                 block["content"] = compacted
 
+    def _drop_thinking(self) -> None:
+        """Remove every thinking block so far. Since Haiku 5.5 a block is only valid while everything sent before it is
+        unchanged, else the request can fail with a 400; and the history here does change: old results are shortened,
+        turns trimmed, the prompt rebuilt when a memory is saved, and three brains with different prompts share one
+        conversation. Leaving out all of them is allowed (leaving out some in the middle is not)."""
+        for index in range(len(self.messages) - 1, -1, -1):
+            message = self.messages[index]
+            if message["role"] != "assistant" or isinstance(message["content"], str):
+                continue
+            kept = [b for b in message["content"] if _kind(b) not in ("thinking", "redacted_thinking")]
+            if kept:
+                message["content"] = kept
+            else:  # nothing but thinking: an empty turn is refused
+                message["content"] = [{"type": "text", "text": "(no reply)"}]
+
     def _trim_history(self) -> None:
         """Keep only the most recent turns; a turn starts at a plain-text user message."""
         starts = [i for i, m in enumerate(self.messages) if m["role"] == "user" and isinstance(m["content"], str)]
@@ -993,7 +1015,7 @@ class Brain:
         One browser task measured 180k input tokens in a single turn, almost all of it
         old screenshots being resent. Only the latest one is ever useful.
         """
-        kept = 0
+        kept, changed = 0, False
         for message in reversed(self.messages):
             content = message.get("content")
             if not isinstance(content, list):
@@ -1006,7 +1028,10 @@ class Brain:
                     if isinstance(part, dict) and part.get("type") == "image":
                         kept += 1
                         if kept > IMAGES_KEPT:
+                            changed = True
                             inner[index] = {"type": "text", "text": "[earlier screenshot dropped to save context]"}
+        if changed:
+            self._drop_thinking()
 
     def _outside_says(self, name: str) -> str | None:
         """Why an outward action is refused: this turn read outside content, and the request itself never

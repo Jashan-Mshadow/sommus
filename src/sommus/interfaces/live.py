@@ -36,6 +36,7 @@ import numpy as np
 from rich.markup import escape
 
 from sommus.brain.store import Usage
+from sommus.persona import character, manner
 
 MODEL = "gemini-3.8-live"
 IN_RATE, OUT_RATE = 16_000, 24_000
@@ -93,7 +94,16 @@ SILENT = (
     "Nothing was done: that sounded like room chatter or a fragment, not a request for you. Say nothing at all, "
     "and don't mention this."
 )
+ANSWER_SECONDS = 15  # after a line said first out loud, how long he can answer it without the wake word
+LOCAL_FOLLOW_UPS = 3  # in local mode, sentences in a row taken without his saying the name
 RECENT_REPLY_SECONDS = 20  # a short answer this soon after Sommus spoke is a follow-up, not a fragment
+
+
+def is_silent(reply: str) -> bool:
+    """The brain's word (prompt.RELAY) for "that was the room talking, not him asking"."""
+    return reply.strip().strip(".").upper() == "SILENT"
+
+
 LOCKED = (
     "LOCKED: this needs Jashan's PIN. Say only \"What's your PIN?\" and stop. Sommus is listening for it privately "
     "on the Mac; never say or repeat digits."
@@ -112,6 +122,36 @@ def in_class(now: datetime | None = None) -> bool:
         return schedule.current(now or datetime.now(schedule.zone)) is not None
     except Exception:
         return False
+
+
+def answers_first_line(text: str, line: str, finished_at: float, now: float, in_class: bool) -> bool:
+    """Is `text` his answer to `line`, which Sommus just said out loud without being asked? Then the wake word isn't
+    needed: nobody says "Hey Sommus" to answer a question. Judged on this Mac, so nothing is sent anywhere until he
+    has actually answered. `finished_at` is 0 when nothing was said first, or while it is still being said."""
+    from sommus.brain.fastpath import words
+
+    if not line or not finished_at or in_class or not 0 <= now - finished_at <= ANSWER_SECONDS:
+        return False
+    heard = words(text)
+    own = set(words(line))
+    if not heard or sum(w in own for w in heard) / len(heard) > 0.8 and len(heard) > 2:
+        return False  # the microphone caught the end of the line itself
+    return True
+
+
+def for_local_mode(text: str, named: bool, in_class: bool, since_reply: float, unnamed: int) -> str | None:
+    """Local mode (Live is down): why a sentence is ignored, or None to answer it. It used to answer everything it
+    heard, and every answer kept it awake for another minute: on 2026-12-03 a lost connection in a lecture turned into
+    128 answers to a lab group's conversation. Saying the name always gets through."""
+    from sommus.brain.loop import overheard
+
+    if named:
+        return None
+    if since_reply > RECENT_REPLY_SECONDS:
+        return "no name, and too long after the last reply to be a follow-up"
+    if unnamed >= LOCAL_FOLLOW_UPS:
+        return f"{LOCAL_FOLLOW_UPS} in a row without the name: probably the room"
+    return overheard(text, in_class, True)
 
 
 def gemini_key() -> str:
@@ -146,16 +186,6 @@ def declarations(tools: list[dict[str, Any]], direct: tuple[str, ...] = DIRECT_T
                 {"name": tool["name"], "description": tool.get("description", ""), "parameters_json_schema": schema}
             )
     return [*found, ASK_SOMMUS]
-
-
-# Jashan's call (2026-09-28): sarcastic, with plenty of quips. Pick one in [live] persona.
-PERSONAS = {
-    "butler": """You are a dry, quietly sarcastic butler in the Alfred Pennyworth mould: polite, very capable,
-a little unimpressed by {user}. End most replies with "sir". The wit is understated: a raised eyebrow, not a
-performance — "Try not to leave it all to tonight, sir," not "Let me consult the oracle of your truth".""",
-    "teen": """You are a sarcastic teenager who is secretly extremely good at this: deadpan, the younger sibling who
-teases {user} but always comes through. Casual slang, used sparingly, never try-hard.""",
-}
 
 
 def recent_context(diary_path, today=None) -> str:
@@ -194,6 +224,15 @@ def moment_note(now: datetime | None = None) -> str:
     return f"[Now: {now:%A, %B %-d, %-I:%M %p}.{late}] "
 
 
+def said_first_note(line: str) -> str:
+    """For a conversation he starts by answering something Sommus said first."""
+    return (
+        f'A moment ago you spoke to him first and said: "{line}" What he says now is his answer to that.'
+        if line
+        else ""
+    )
+
+
 def _recent(recent: str) -> str:
     return f"\nWhat you remember from last time: {recent}" if recent else ""
 
@@ -212,7 +251,7 @@ def instructions(
     from sommus import night
 
     voice = f" Speak with {style}." if style else ""
-    character = PERSONAS.get(persona, persona).format(user=user)
+    who = character(user, persona)
     moment = now or datetime.now()
     if night.is_night(moment):
         voice += (
@@ -227,15 +266,14 @@ never read out classes or events that are already over, and don't plan his "toda
 He may call you Jarvis or {name} to get your attention (Jarvis is just the wake sound). Answer to either and
 don't correct him about it.
 
-Character: {character}
-The character is a light touch, not your whole personality (Jashan, 2026-09-28: it was doing too much). Most
-replies are simply the answer, said plainly and warmly. Now and then — roughly one reply in three or four —
-add one short, dry remark, never more than one, never flowery or grand, never the same joke twice. The job
-always comes first. Drop the humour entirely when he's upset, stressed, it's urgent or it's serious. Humour is
-for what you say to him, never for what you send for him: emails, messages and calendar entries stay normal.
+Character: {who}
+{manner(user)}
+Humour is for what you say to him, never for what you send for him: emails, messages and calendar entries stay
+normal.
 
 How to talk: short, natural sentences with contractions; one or two sentences unless he asks for more.
-Answer first. Don't end replies with "anything else?" or offers of more help; when you've answered, stop.
+Answer first. Don't end replies with "anything else?" or offers of more help. A real follow-up question, one you want
+the answer to, is welcome now and then; otherwise, when you've answered, stop.
 Never list things out loud or read out links. Use his name now and then, about one reply in five, never twice in
 a row. Vary short acknowledgements ("Sure.", "Done.", "There you go.") instead of repeating one.{_recent(recent)}
 
@@ -574,7 +612,8 @@ class LiveConversation:
                     parts.append(f" ({event.text})")
         gate = self.brain.gate
         locked = gate.pending is not None and not gate.unlocked
-        return "".join(parts).strip() or "Done.", locked
+        reply = "".join(parts).strip() or "Done."
+        return (SILENT if is_silent(reply) else reply), locked
 
     async def close(self) -> None:
         for task in list(self.tasks):

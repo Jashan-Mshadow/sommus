@@ -22,7 +22,7 @@ class Budget:
     monthly_usd: float = 10.0
     warn_at: float = 0.8  # tell Jashan once a day from here
     cheap_at: float = 0.9  # switch to the cheap model from here
-    cheap_model: str = "claude-haiku-4-5"
+    cheap_model: str = "claude-haiku-5-5"
 
     @classmethod
     def from_section(cls, raw: dict) -> Budget:
@@ -30,7 +30,7 @@ class Budget:
             monthly_usd=float(raw.get("monthly_usd", 10.0)),
             warn_at=float(raw.get("warn_at", 0.8)),
             cheap_at=float(raw.get("cheap_at", 0.9)),
-            cheap_model=raw.get("cheap_model", "claude-haiku-4-5"),
+            cheap_model=raw.get("cheap_model", "claude-haiku-5-5"),
         )
 
 
@@ -53,6 +53,12 @@ def choose(budget: Budget, main_model: str, spent: float) -> Decision:
     if share >= budget.warn_at:
         return Decision(main_model, spent, f"Budget heads-up: {used}.")
     return Decision(main_model, spent)
+
+
+def small_job(model: str) -> dict:
+    """Options for a one-shot call with a short answer (a yes/no, a line, the diary). Newer models think by default,
+    and thinking counts towards max_tokens: a 10-token yes/no came back empty. Haiku 4.5 didn't think unless asked."""
+    return {} if model in NO_ADAPTIVE_THINKING else {"thinking": {"type": "disabled"}}
 
 
 def request_options(model: str, effort: str, thinking: dict) -> dict:

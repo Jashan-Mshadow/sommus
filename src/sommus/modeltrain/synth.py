@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from sommus.brain import budget as spending
 from sommus.brain.store import PRICES
 from sommus.modeltrain import common, schemas
 from sommus.modeltrain.secrets import looks_secret
@@ -142,7 +143,11 @@ def generate(
             result.reason = f"stopped at the ${max_cost_usd:.2f} cap"
             break
         response = client.messages.create(
-            model=model, max_tokens=MAX_TOKENS, system=SYSTEM, messages=[{"role": "user", "content": user}]
+            model=model,
+            max_tokens=MAX_TOKENS,
+            system=SYSTEM,
+            messages=[{"role": "user", "content": user}],
+            **spending.small_job(model),
         )
         batches += 1
         used_in = getattr(response.usage, "input_tokens", 0) or 0

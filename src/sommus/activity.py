@@ -52,6 +52,7 @@ def _clock(stamp: str) -> str:
 def day_note(day: str, turns: list[dict], said: list[dict]) -> str:
     """The Markdown note for one day: a summary, then everything in time order."""
     cost = sum(t["cost"] for t in turns)
+    turns = [t for t in turns if not t["text"].startswith("[initiative]")]  # its lines are under "said first"
     failed = [t for t in turns if t["status"] not in ("ok", "")]
     # a PIN hold is not an error
     tool_errors = sum(1 for t in turns for c in t["tools"] if c["error"] and c["decision"] in RAN)

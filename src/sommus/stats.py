@@ -13,7 +13,8 @@ from pathlib import Path
 
 from sommus.brain.budget import NO_EFFORT
 
-MODEL_LABEL = {"claude-opus-5": "Opus 5", "claude-sonnet-5": "Sonnet 5", "claude-haiku-4-5": "Haiku 4.5"}
+MODEL_LABEL = {"claude-opus-5": "Opus 5", "claude-sonnet-5": "Sonnet 5", "claude-haiku-4-5": "Haiku 4.5",
+               "claude-haiku-5-5": "Haiku 5.5"}  # fmt: skip
 
 
 def daily(db: sqlite3.Connection) -> list[tuple]:

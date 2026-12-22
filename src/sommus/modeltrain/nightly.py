@@ -67,7 +67,7 @@ DEFAULTS: dict[str, Any] = {
 def settings(path: Path | None = None) -> dict:
     found = {**DEFAULTS, **config.section("model_training", path)}
     if not found["synthetic_model"]:
-        found["synthetic_model"] = config.section("budget", path).get("cheap_model", "claude-haiku-4-5")
+        found["synthetic_model"] = config.section("budget", path).get("cheap_model", "claude-haiku-5-5")
     return found
 
 
@@ -91,7 +91,7 @@ def run(
     train_only: bool = False,
 ) -> Night:
     now = now or datetime.now()
-    cfg = {**cfg, "synthetic_model": cfg.get("synthetic_model") or "claude-haiku-4-5"}
+    cfg = {**cfg, "synthetic_model": cfg.get("synthetic_model") or "claude-haiku-5-5"}
     data = root / "data"
     tdir = data / "training"
     files = {

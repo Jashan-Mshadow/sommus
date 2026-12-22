@@ -9,6 +9,7 @@ at once, so `sommus live` (which serves this node in its own event loop) never s
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from sommus import config
@@ -31,6 +32,8 @@ class Announcer:
         self.voice = None
         self._lock = threading.Lock()  # one line at a time: two nudges at once would talk over each other
         self._settings: dict | None = None
+        self.last_line = ""  # what was said first, so live mode can hear the answer without the wake word
+        self.finished_at = 0.0  # time.monotonic() when it stopped talking; 0 while it talks
 
     @property
     def settings(self) -> dict:
@@ -84,6 +87,7 @@ class Announcer:
     def _speak(self, sentence: str) -> None:
         with self._lock:
             stop = threading.Event()
+            self.last_line, self.finished_at = sentence, 0.0
             try:
                 voice = self._voice()
                 voice.play(voice.synthesize(sentence), stop)
@@ -91,6 +95,8 @@ class Announcer:
             except Exception:  # Kokoro failed to load or play: the built-in voice always works
                 self.voice = self._say()
                 self.voice.play(sentence, stop)
+            finally:
+                self.finished_at = time.monotonic()
 
     def _voice(self):
         if self.voice is None:

@@ -29,3 +29,4 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [22](0022-gemini-live-sees-but-proactive-audio-does-not-filter.md) | Gemini Live can see at 1 fps; its proactive audio answered 5 of 5 lines not meant for it |
 | [23](0023-talk-fast-path-early-tool-start.md) | Talk starts quick tools at once through the fast path: 2.39 s to 0.63 s |
 | [24](0024-local-vision-with-mlx-vlm.md) | A frame can be described on the Mac (Qwen3-VL-2B 0.2-0.3 s); library versions to review |
+| [25](0025-speaks-first-in-its-own-words.md) | Sommus starts conversations, words its own nudges, ignores the room in local mode; Haiku 5.5 for the brain |

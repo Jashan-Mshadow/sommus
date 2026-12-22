@@ -118,6 +118,18 @@ def spoken(slot: dict, lacking: Sequence[str], book: brief.Phrasebook) -> str:
     )
 
 
+def moment(slot: dict, lacking: Sequence[str], misses: dict, template: str):
+    """The facts for a nudge in Sommus's own words (initiative.py), with how long he has been skipping them."""
+    from sommus.initiative import Moment
+
+    items = _join([SPOKEN.get(c, c) for c in lacking])
+    facts = f"Not logged as taken today: {items}. The usual time for them is now ({slot.get('say', slot['name'])})."
+    days = min((misses.get(c, {}).get("streak", 1) for c in lacking), default=1)
+    if days > 1:
+        facts += f" This is day {days} in a row they weren't logged by now."
+    return Moment("supplement nudge", facts, template, ask=True)
+
+
 # ---- "I took my creatine": a report that is logged by plain code, with no model and no PIN ----
 # (his own notes, an append-only row per item; 2026-11-10 a reply like this cost $0.06 and a PIN and nothing was saved)
 

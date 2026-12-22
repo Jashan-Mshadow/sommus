@@ -39,6 +39,8 @@ Decisions and their reasons: `docs/decisions/`. Add one when a choice is measure
 | `src/sommus/brain/memory.py` | long-term facts (remember / forget) loaded into the prompt |
 | `src/sommus/brain/diary.py` | episodic memory: nightly summary of the day's turns + follow-ups, recent days in the prompt, keyword recall on the request (docs/decisions/0011) |
 | `src/sommus/brain/prompt.py` | system prompt |
+| `src/sommus/persona.py` | the one character (butler or teen), shared by text, voice and nudges |
+| `src/sommus/initiative.py` | speaking first: check-ins (when, about what, backing off) and nudges in its own words, checked against the facts, template as fallback (docs/decisions/0025) |
 | `src/sommus/stats.py` | `sommus stats`: aggregates only, never request text (the page is public) |
 | `src/sommus/brain/store.py` | SQLite log of turns, tool calls, cost |
 | `src/sommus/brain/pin.py` · `permissions.py` | PIN gate for personal tools · permission tiers |

@@ -263,8 +263,8 @@ def test_the_relay_brain_hands_back_plain_results(tmp_path):
     from sommus.brain.prompt import system_prompt
 
     relay = system_prompt(config(tmp_path, ask=False), relay=True)
-    assert "Relay mode" in relay and "JARVIS" not in relay and "LOCKED" in relay
-    assert "JARVIS" in system_prompt(config(tmp_path, ask=False), voice=True)
+    assert "Relay mode" in relay and "Alfred" not in relay and "LOCKED" in relay
+    assert "Alfred" in system_prompt(config(tmp_path, ask=False), voice=True)
 
 
 async def test_tools_are_checked_against_his_words_never_sommus_own(tmp_path):

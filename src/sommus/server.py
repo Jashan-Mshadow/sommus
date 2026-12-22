@@ -30,6 +30,7 @@ from sommus import (
     brief,
     config,
     devices,
+    initiative,
     night,
     phone_more,
     scenes,
@@ -51,6 +52,10 @@ from sommus.reminders import Reminders
 
 VAULT_SYNC_SECONDS = 300
 TICK_SECONDS = 30
+# Lines said first that he might answer: the brain is told about these (initiative.note_for), not about status pings.
+ANSWERABLE = {
+    "morning brief", "greeting", "class nudge", "due tomorrow", "supplements", "reminder", "check-in",
+}  # fmt: skip
 ACTIVITY_EVERY_SECONDS = 600  # today's activity note in the vault; the vault sync pushes it
 CONTACTS_EVERY_SECONDS = 6 * 3600  # recopy the Mac's contacts this often, when it's awake
 GREET_RETRY_SECONDS = 600  # the Mac was awake but didn't say good morning (muted): try again this much later
@@ -361,6 +366,8 @@ class Server:
         self.voice_brain.channel = "iPhone (Action Button); the reply is spoken"
         self.relay_brain = Brain(cfg, hub, store, relay=True)
         self.relay_brain.channel = "MacBook (live voice)"
+        for other in (self.voice_brain, self.relay_brain):
+            other.said_first = self.brain.said_first  # what was said first is known wherever he answers it
         self.brain.source, self.voice_brain.source, self.relay_brain.source = "Telegram", "iPhone", "Mac live"
         for other in (self.voice_brain, self.relay_brain):
             other.messages, other.gate, other.lock = self.brain.messages, self.brain.gate, self.brain.lock
@@ -378,6 +385,11 @@ class Server:
         self.said_path = cfg.data_dir / "said.jsonl"
         self.herald = Herald(hub, self.tell, config.section("brief"), log, busy=self.busy, record=self.record_said)
         self.phrases = brief.Phrasebook()
+        own_words = config.section("initiative")
+        self.writer = initiative.Writer(  # puts nudges in its own words; the templates are the fallback
+            lambda: self.brain.client, store, cfg.name, cfg.user, own_words.get("model", initiative.MODEL),
+            bool(own_words.get("own_words", True)), self._affordable, log,
+        )  # fmt: skip
         self.say_as = config.section("voice").get("say_as", {})
         self._greet_tried = -GREET_RETRY_SECONDS
         self._activity_at = -ACTIVITY_EVERY_SECONDS
@@ -422,6 +434,13 @@ class Server:
 
     def record_said(self, kind: str, text: str, route: str) -> None:
         activity.record_said(self.said_path, kind, text, route)
+        if kind in ANSWERABLE and route.startswith(("spoken", "telegram")):
+            self.brain.said_first.append((datetime.now(), text[:300]))
+            del self.brain.said_first[:-10]
+
+    def _affordable(self) -> bool:
+        budget = self.brain.budget
+        return self.store.cost_month() < budget.monthly_usd * budget.cheap_at
 
     def write_activity(self, now: datetime) -> None:
         """Rewrite today's (and, just after midnight, yesterday's) activity note in the vault."""
@@ -728,7 +747,21 @@ class Server:
             for e in await self._calendar_today(now)
         ]
         quip = brief.morning_quip(gym, len(schedule.due_within(now, 3)), self.phrases)
-        text = brief.morning(schedule, now, weather, await self._mail(), ranked, gym, events, quip)
+        # The details stay a list from plain code. The first line is Sommus's own: what matters about today. The mail
+        # isn't among its facts: subject lines are other people's words.
+        plain = brief.morning(schedule, now, weather, "", ranked, gym, events)
+        start = f"Morning. {now:%A, %B %-d}."
+        opener = await self.writer.write(
+            initiative.Moment(
+                "good morning message, the opening of a brief: the details are listed right under it, so don't repeat "
+                "them, say what matters about today",
+                plain,
+                start,
+            ),
+            now,
+        )
+        opener = "" if opener == start else opener
+        text = brief.morning(schedule, now, weather, await self._mail(), ranked, gym, events, quip, opener)
         if self.reminders and (today := brief.reminders_today(self.reminders.open(), now)):
             text += "\n" + today
         return text
@@ -747,7 +780,13 @@ class Server:
             timedelta(minutes=int(settings.get("mac_alert_minutes", 30))),
             (int(settings.get("alert_from_hour", 10)), int(settings.get("alert_until_hour", 23))),
         )
+        # Once a day at most: 45 of these and 45 "back online" went out from 2026-11-09 to 12-16, more than any other
+        # message, and a closed lid is not news.
+        if event == "down" and self.state.get("mac_alert_day") == now.date().isoformat():
+            return
         if event == "down":
+            self.state.update(mac_alert_day=now.date().isoformat(), mac_told=True)
+            self._save_state()
             since = status.presence.since
             text = (
                 f"The Mac side of Sommus has been offline since {status._clock(since)}: voice, Mac controls and the "
@@ -755,7 +794,8 @@ class Server:
             )
             await self.tell(text)
             self.record_said("mac offline", text, "telegram")
-        elif event == "back":
+        elif event == "back" and self.state.pop("mac_told", None):
+            self._save_state()
             await self.tell("The Mac side of Sommus is back online.")
             self.record_said("mac back", "The Mac side of Sommus is back online.", "telegram")
 
@@ -781,6 +821,7 @@ class Server:
             self._save_state()
             if heads_up := brief.due_tomorrow(schedule, now):
                 spoken = brief.spoken_due_tomorrow(schedule, now, self.say_as, self.phrases)
+                spoken = await self.writer.write(initiative.Moment("evening heads-up", spoken, spoken), now)
                 await self.herald.deliver(heads_up, spoken, now, kind="due tomorrow")
         sent = {tuple(k) for k in self.state.get("nudged", [])}
         for session in brief.classes_starting(schedule, now, int(settings.get("nudge_minutes", 15)), sent):
@@ -791,6 +832,40 @@ class Server:
         self.state["nudged"] = brief.recent_nudges(sent, now)
         self._save_state()
         await self.supplement_nudges(now)
+        await self.check_in(now)
+
+    async def check_in(self, now: datetime) -> None:
+        """Start a conversation when there's a reason to (initiative.py): something due tonight, something from the
+        diary worth asking about, a to-do he keeps skipping. Twice a day at most, less when he doesn't answer."""
+        if not config.section("initiative").get("check_ins", True):
+            return
+        clock = now.replace(tzinfo=None)
+        state = self.state.setdefault("initiative", {})
+        topic = initiative.pick(state, clock, self._topics(now), self.store.last_heard())
+        if topic is None or await self.busy(now):
+            return
+        initiative.raised(state, topic, clock)  # first: a failed send must not come back every tick
+        self._save_state()
+        line = await self.writer.write(topic.moment, now)
+        await self.herald.deliver(line, line, now, kind="check-in")
+        if topic.key.startswith("diary:") and self.cfg.diary_path:
+            diary.drop_follow_up(self.cfg.diary_path, topic.source)
+
+    def _topics(self, now: datetime):
+        """What there is to talk about. A generator: nothing is read unless it's a moment to speak at all."""
+        from sommus.interfaces.voice import say_courses
+
+        with contextlib.suppress(Exception):
+            due = campus.cached(campus.schedule_path()).due_within(now, 1)
+            yield from initiative.due_topics(
+                [(say_courses(d.what, self.say_as), d.due, campus.clock(d.due)) for d in due], now
+            )
+        if self.cfg.diary_path:
+            known = diary.entries(self.cfg.diary_path)
+            yield from initiative.follow_up_topics([f.text for _, f in diary.open_follow_ups(known, now.date())])
+        with contextlib.suppress(Exception):
+            ranked, _added = campus.task_sections(campus.todo_path())
+            yield from initiative.todo_topics(ranked)
 
     async def supplement_nudges(self, now: datetime) -> None:
         """At each supplement slot, nudge only about what today's rows in the vault's Supplement Log lack."""
@@ -818,16 +893,28 @@ class Server:
             lacking = supplements.missing(slot["items"], taken)
             quiet = supplements.backed_off(misses, lacking, now.date())
             supplements.update_misses(misses, slot["items"], taken, now.date())
+            held = self.state.setdefault("supp_held", {"day": "", "items": []})
+            if held["day"] != now.date().isoformat():
+                held.update(day=now.date().isoformat(), items=[])
+            if quiet and slot is not settings["slots"][-1]:
+                held["items"] += lacking  # ignored for days: said once, with the day's last slot, not one per slot
+                continue
+            own = lacking
+            if slot is settings["slots"][-1]:
+                lacking = own + [i for i in supplements.missing(held["items"], taken) if i not in own]
             if lacking:
-                spoken = "" if quiet else supplements.spoken(slot, lacking, self.phrases)
+                template = supplements.spoken(slot, own, self.phrases) if own and not quiet else ""
+                spoken, text = template, supplements.written(slot, lacking, now)
+                if template:
+                    spoken = await self.writer.write(supplements.moment(slot, own, misses, template), now)
+                    if spoken != template and lacking == own:
+                        text = spoken
                 self.state["supp_pending"] = {
                     "items": list(lacking),
                     "scheduled": [item for s in settings["slots"] for item in s.get("items", [])],
                 }
                 buttons = [[("✅ Took them", "supp:took"), ("Skip", "supp:skip")]]
-                await self.herald.deliver(
-                    supplements.written(slot, lacking, now), spoken, now, kind="supplements", buttons=buttons
-                )
+                await self.herald.deliver(text, spoken, now, kind="supplements", buttons=buttons)
         self.state["supplements"] = sorted(done)[-40:]
         self._save_state()
 
@@ -853,6 +940,7 @@ class Server:
             weather = await asyncio.to_thread(self._weather)
             gym = brief.gym_today(config.section("gym"), now.date())
             line = brief.spoken_morning(schedule, now, self.say_as, self.phrases, self.cfg.user, weather, gym)
+            line = await self.writer.write(initiative.Moment("good morning, said out loud", line, line), now)
             greeting = self.state["greeting"] = {"day": today, "text": line}
             self._save_state()
         line = greeting["text"]
@@ -957,7 +1045,7 @@ class Server:
         written = await diary.write_day(
             self.store,
             self.brain.client,
-            settings.get("diary_model", "claude-haiku-4-5"),
+            settings.get("diary_model", "claude-haiku-5-5"),
             self.cfg.diary_path,
             self.cfg.memory_path,
             day,

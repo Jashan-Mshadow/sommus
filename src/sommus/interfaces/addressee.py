@@ -4,8 +4,10 @@ Once awake, Sommus takes everything it hears as a request — so when Jashan tur
 ("Have you seen Jarvis from Iron Man? I'm building that"), it answered the friend's conversation.
 A small, fast model now makes the call from what Sommus last said and what was just heard.
 
-Measured 2026-09-16 on 16 hand-written cases (follow-ups vs. room chatter): 16/16 correct, median
-0.57 s, about $0.0002 a check. It fails open: if the check errors or is slow, the request runs.
+Measured 2026-12-22 on 32 lines, half of them what a lab group said around it on 2026-12-03: Haiku 5.5 let 3 of 16
+room lines through and dropped none of his 16 requests, median 0.59 s, $0.00004 a check. Haiku 4.5 let 1 through but
+dropped 7 of his ("what's my next class", "turn it down a bit"). It fails open: if the check errors or is slow, the
+request runs.
 Never called with a PIN in the text — the brain takes those before anything leaves the Mac.
 """
 
@@ -16,7 +18,9 @@ import re
 
 import anthropic
 
-MODEL = "claude-haiku-4-5"
+from sommus.brain import budget as spending
+
+MODEL = "claude-haiku-5-5"
 TIMEOUT_SECONDS = 2.5
 
 SYSTEM = """Sommus is a voice assistant listening in a room where {user} may also be talking to other people. \
@@ -29,13 +33,14 @@ even if {user} asked something like it a moment ago. Only answer no when the utt
 conversation with another person, or {user} thinking out loud. When unsure, answer yes. Answer with one word: \
 yes or no."""
 
-# Plainly a request: answered here, with no model call. Measured from a real session (2026-09-19), the
-# check wrongly rejected "Can you tell me what my to-do list is for a week?" — the commonest kind of
-# thing said to a voice assistant — and the request was silently dropped.
+# Plainly a request: answered here, with no model call. It was any sentence starting with a question word or "can",
+# because Haiku 4.5 dropped real ones; that let 7 of the 16 room lines above through unasked ("Is he even coming
+# today?"). Haiku 5.5 doesn't drop them, so only what nobody says to a lab partner stays.
 DIRECT_REQUEST = re.compile(
-    r"^\s*(can|could|would|will|please|tell|give|show|read|open|close|play|pause|set|turn|make|send|remind|find|"
-    r"search|look|what|whats|when|where|which|who|how|why|is|are|do|does|did|should|add|write|start|stop|check|"
-    r"quit|lock|mute|unmute|skip|call|text|email)\b",
+    r"^\s*(?:(?:can|could|would|will) you (?:please )?)?(?:"
+    r"(?:tell|show|give|remind|wake) me\b|(?:open|play|pause|mute|unmute|skip|quit|lock)\b|"
+    r"(?:turn|set) .*\b(?:volume|brightness|lamp|light|lights|fan|timer|alarm|music)\b|"
+    r"(?:what|when|where|how)(?:'?s| is| are|s)? my\b)",
     re.IGNORECASE,
 )
 
@@ -54,7 +59,7 @@ async def said_to_sommus(client: anthropic.AsyncAnthropic, user: str, last_reply
         response = await asyncio.wait_for(
             client.messages.create(
                 model=MODEL,
-                max_tokens=3,
+                max_tokens=10,
                 system=SYSTEM.format(user=user),
                 messages=[
                     {
@@ -62,6 +67,7 @@ async def said_to_sommus(client: anthropic.AsyncAnthropic, user: str, last_reply
                         "content": f"Sommus just said: {last_reply or '(nothing yet)'}\nNewest utterance: {heard}",
                     }
                 ],
+                **spending.small_job(MODEL),
             ),
             TIMEOUT_SECONDS,
         )

@@ -715,6 +715,9 @@ async def live_chat() -> None:
     )
     from sommus import client as remote_brain
     from sommus import night, remote, sleepmode
+    from sommus.brain import fastpath
+    from sommus.brain.loop import NAMES
+    from sommus.nodes.laptop import speak
 
     # Hard sleep (sleepmode.py): the server decides; this Mac keeps a copy of the flag so it stays quiet even if
     # the server can't be reached.
@@ -823,7 +826,7 @@ async def live_chat() -> None:
         time ("When this conversation began it was ..."), whether it's night, and the diary's last day."""
         return live.instructions(
             cfg.name, cfg.user, settings.get("style", ""), settings.get("persona", "butler"),
-            recent=live.recent_context(cfg.diary_path),
+            recent=" ".join(p for p in (live.recent_context(cfg.diary_path), state["said_first"]) if p),
         )  # fmt: skip
 
     loop = asyncio.get_running_loop()
@@ -837,6 +840,9 @@ async def live_chat() -> None:
         "pin_until": 0.0,
         "drops": 0,  # abrupt drops in a row: reconnect quietly a couple of times, then give up
         "opened_at": 0.0,
+        "said_first": "",  # what Sommus had just said to him first, when that is what he's answering
+        "local_reply_at": 0.0,  # local mode: when it last answered, and how many sentences in a row had no name
+        "local_unnamed": 0,
         "local_until": 0.0,  # mode "local": Live is down, so Whisper + Claude + Kokoro carry the conversation
     }
     local_voice: dict[str, Any] = {"engine": None}
@@ -872,7 +878,7 @@ async def live_chat() -> None:
         except Exception:  # the network is down too, so nothing else can answer: say so, locally and plainly
             parts = ["I can't reach the network right now."]
         reply = "".join(parts).strip()
-        if not reply:
+        if not reply or live.is_silent(reply):
             return
         console.print(f"[bold magenta]sommus ›[/] {escape(reply)}")
         try:
@@ -886,12 +892,14 @@ async def live_chat() -> None:
                 await asyncio.to_thread(engine_io.play, audio, threading.Event())
         except Exception as e:  # the text is on screen and in the log; a broken voice must not take Sommus down
             console.print(f"[yellow]! Local voice failed ({escape(f'{type(e).__name__}: {e}'[:120])}).[/]")
+        state["local_reply_at"] = time.monotonic()  # when it finished talking: his time to answer starts here
 
     def go_local(reason: str) -> None:
         """Gemini Live failed (didn't connect, or dropped and couldn't resume): keep the conversation going on this
         Mac instead of going to sleep. In a week of logs (2026-11-23 to 29) 17 of 51 conversations hit a Live
         failure and the request was lost. The next wake word tries Live again."""
-        state.update(mode="local", local_until=time.monotonic() + awake_seconds)
+        now = time.monotonic()
+        state.update(mode="local", local_until=now + awake_seconds, local_reply_at=now, local_unnamed=0)
         detector.reset()
         console.print(f"[yellow]  Live is down ({escape(reason[:80])}): this conversation uses the local voice.[/]")
 
@@ -1016,9 +1024,15 @@ async def live_chat() -> None:
         if not text or await phrase_heard(text):
             return
         request = voice.heard_wake(text, wake)
-        request = text if request is None else request  # "Hey Sommus, ..." or a plain follow-up: both are for it
+        named = request is not None or bool(NAMES & set(fastpath.words(text)))
+        request = text if request is None else request
         if len(request.split()) < 2:
             return  # a cough, "okay", the name alone: not a request
+        since = time.monotonic() - state["local_reply_at"]
+        if why := live.for_local_mode(text, named, live.in_class(), since, state["local_unnamed"]):
+            log(text=f"[{len(text.split())} words, not kept]", outcome=f"ignored: local mode ({why})")
+            return
+        state["local_unnamed"] = 0 if named else state["local_unnamed"] + 1
         log(text=request, outcome="local: answered without Live")
         await answer_locally(request)
         state["local_until"] = time.monotonic() + awake_seconds
@@ -1030,6 +1044,17 @@ async def live_chat() -> None:
         if await phrase_heard(text):  # the sleep/wake phrase: not a request, never sent to Google
             return
         request = voice.heard_wake(text, wake)
+        said = speak.announcer
+        if request is None and live.answers_first_line(
+            text, said.last_line, said.finished_at, time.monotonic(), live.in_class()
+        ):
+            log(text=text, outcome="wake: answering what Sommus said first")
+            state["said_first"], said.last_line = live.said_first_note(said.last_line), ""
+            try:
+                await open_conversation(first=text, spoken=True)
+            finally:
+                state["said_first"] = ""
+            return
         log(text=text, outcome="ignored: asleep, no wake phrase" if request is None else "wake")
         if request is not None:
             await open_conversation(first=request or None, spoken=True)
@@ -1524,7 +1549,7 @@ async def show_diary(action: str | None, words: list[str]) -> None:
     if action == "write":
         store = Store(cfg.data_dir / "sommus.db")
         clock = datetime.now()
-        model = config.section("memory").get("diary_model", "claude-haiku-4-5")
+        model = config.section("memory").get("diary_model", "claude-haiku-5-5")
         written = await diary.write_day(
             store,
             anthropic.AsyncAnthropic(),

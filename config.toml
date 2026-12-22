@@ -1,9 +1,10 @@
 [assistant]
 name = "Sommus"
 user = "Jashan"
-model = "claude-sonnet-5"
+# Haiku 5.5 since 2026-12-22 (docs/decisions/0025): same score as Sonnet 5 on the 12 eval commands run on both, at about
+# $0.001 a command instead of $0.026. To go back: "claude-sonnet-5" (not 5.6: it can't turn thinking off for voice).
+model = "claude-haiku-5-5"
 # low | medium | high | xhigh | max — lower is faster and cheaper.
-# Sonnet 5 + low chosen 2026-09-14 for cost; see the eval numbers in the vault plan.
 effort = "low"
 # Soft step budget: Sommus is warned when it's running low, and takes more if it
 # genuinely needs them (announced). max_steps_hard is the real ceiling.
@@ -95,7 +96,7 @@ path = "~/Documents/Jashans_Brain/Sommus Memory.md"
 # day with no conversation). The last few days and open follow-ups go into the prompt (docs/decisions/0011).
 diary = "~/Documents/Jashans_Brain/Sommus Diary.md"
 diary_at = "03:30"                   # in the schedule's time zone; a run before noon writes up the day before
-diary_model = "claude-haiku-4-5"
+diary_model = "claude-haiku-5-5"
 
 # Override any tool's permission tier: "read" | "reversible" | "destructive" | "blocked"
 [permissions]
@@ -179,7 +180,7 @@ turn_patience_seconds = 1.6
 monthly_usd = 10.0
 warn_at = 0.8
 cheap_at = 0.9
-cheap_model = "claude-haiku-4-5"
+cheap_model = "claude-haiku-5-5"
 
 [campus]
 # Classes, rooms and deadlines for the $0 campus engine (brain/campus.py). Private, so it lives in the vault.
@@ -238,6 +239,12 @@ nudge_minutes = 15               # "ECE 105 lecture in 15 minutes, E2 1792"
 # "be quiet" (set_quiet). speak = false: Telegram only.
 speak = true
 quiet_hours = ["23:00", "07:30"]
+
+[initiative]
+# Sommus speaking first like someone who knows him (sommus/initiative.py, docs/decisions/0025).
+own_words = true                 # greetings, heads-ups and nudges in its own words (~0.02 cents each); false = templates
+check_ins = true                 # starts a conversation when there's a reason: at most 2 a day, fewer if unanswered
+model = "claude-haiku-5-5"
 
 [night]
 # No sound at all on the Mac's speakers while he sleeps (sommus/night.py): nudges, reminders, greetings, chimes,

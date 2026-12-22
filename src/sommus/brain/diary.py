@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from sommus.brain import budget as spending
 from sommus.brain import memory
 from sommus.brain.store import Store, Usage
 
@@ -39,6 +40,11 @@ RECENT_WITHIN = 7  # ...if they're no older than this
 FOLLOW_UPS_SHOWN = 4
 UNDATED_FOLLOW_UP_DAYS = 5  # a follow-up with no date is offered for this long after the day it came from
 DATED_FOLLOW_UP_DAYS = 3  # ...and a dated one for this long after its date
+FOLLOW_UPS_KEPT_DAYS = 14  # a new follow-up that says what one from this long back already said isn't written again
+SAME_FOLLOW_UP = 0.6  # ...measured as the share of words in common
+# Sommus's own background work in the turn log. Not something he did: until 2026-12-22 the nightly job that writes
+# training requests was in here, and the diary said "Jashan worked on synthetic requests" ten days running.
+BACKGROUND = ("[PIN", "[diary]", "[model-nightly]", "[initiative]", "[overheard]", "[phrase")
 RECALL_ENTRIES = 2
 SUMMARY_CHARS = 500  # per day, as stored
 RECALL_CHARS = 300  # per day, when recalled into a request
@@ -130,6 +136,40 @@ def open_follow_ups(all_entries: list[Entry], today: date) -> list[tuple[Entry, 
             if fresh:
                 out.append((entry, f))
     return out
+
+
+ASKING = {
+    "ask",
+    "check",
+    "see",
+    "find",
+    "follow",
+    "how",
+    "went",
+    "progress",
+}  # in every follow-up, so no sign of a match
+
+
+def _already_noted(text: str, all_entries: list[Entry], day: date) -> bool:
+    """Said already on a recent day, in the same or nearly the same words. The summariser is shown what's open, and
+    copied it forward every night anyway (2026-11-29 to 12-04: the same three, five nights in a row)."""
+    new = _words(text) - ASKING
+    for entry in all_entries:
+        if not timedelta(0) <= day - entry.day <= timedelta(days=FOLLOW_UPS_KEPT_DAYS):
+            continue
+        for f in entry.follow_ups:
+            old = _words(f.text) - ASKING
+            if new and old and len(new & old) / min(len(new), len(old)) >= SAME_FOLLOW_UP:
+                return True
+    return False
+
+
+def drop_follow_up(path: Path, text: str) -> None:
+    """It has been asked: out of the diary, so it isn't brought up again."""
+    known = entries(path)
+    for entry in known:
+        entry.follow_ups = [f for f in entry.follow_ups if f.text != text]
+    save(path, [e for e in known if e.summary or e.follow_ups])
 
 
 def _say_day(day: date, today: date) -> str:
@@ -303,11 +343,13 @@ routine device commands (volume, music, brightness, apps, weather lookups) unles
 "follow_ups": up to 3 things worth bringing up on a later day, like an exam, an interview, a plan, something he \
 was waiting on or not feeling well. Each is {{"text": "Ask how the physics midterm went", "on": "YYYY-MM-DD"}}, \
 where "on" is the first day it makes sense to bring up (the day after the event), or null for any time soon. \
-Not things a reminder already covers.
+Not things a reminder already covers, and never one that's already in the open list below in other words.
 "facts": up to 3 lasting facts about {user}: routines, preferences, people in his life, how he wants things \
 done. Only ones that will still be true in a month and aren't in the list of known facts. One short sentence each.
 "done": open follow-ups from the list below that this day's conversation settled (copy their text exactly).
 
+What {name} heard may include other people in the room and lectures: leave out anything that was plainly not {user} \
+talking to {name}, and never build a summary or a follow-up on it.
 Never include passwords, PINs, codes, keys or other secrets.
 
 Known facts:
@@ -322,7 +364,10 @@ def transcript(rows: list[tuple[str, str, str, str]], limit: int = TRANSCRIPT_CH
     direct tool calls are logged with the tool's raw output as the reply: only his words are kept for those."""
     lines, seen = [], set()
     for started, said, reply, model in rows:
-        if said.startswith("[PIN") or said.startswith("[diary]"):
+        if said.startswith("[initiative] check-in") and reply and not reply.startswith("not used"):
+            lines.append(f"{started[11:16]} You, first: {reply[:TURN_CHARS]}")  # so his answer makes sense
+            continue
+        if said.startswith(BACKGROUND):
             continue
         said = re.sub(r"^\[gemini-live\]\s*", "", said)
         reply = "" if model == "gemini-live" else (reply or "")
@@ -401,7 +446,11 @@ async def write_day(
     usage = Usage()
     try:
         response = await client.messages.create(
-            model=model, max_tokens=800, system=system, messages=[{"role": "user", "content": text}]
+            model=model,
+            max_tokens=1200,
+            system=system,
+            messages=[{"role": "user", "content": text}],
+            **spending.small_job(model),
         )
         usage.add(response.usage)
         said = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
@@ -415,7 +464,8 @@ async def write_day(
     follow_ups = []
     for item in (found.get("follow_ups") or [])[:3]:
         item = item if isinstance(item, dict) else {"text": item}
-        if text_ := _clean(item.get("text") or "", 200).rstrip("."):
+        text_ = _clean(item.get("text") or "", 200).rstrip(".")
+        if text_ and not _already_noted(text_, known, day):
             follow_ups.append(FollowUp(text_, _date(item.get("on"))))
     entry = Entry(day, summary, follow_ups) if summary or follow_ups else None
 

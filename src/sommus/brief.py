@@ -30,11 +30,11 @@ def unread_summary(listing: str, shown: int = 3) -> str:
 
 def morning(
     schedule: campus.Schedule, now: datetime, weather: str = "", mail: str = "", tasks: list[str] = (),
-    gym: str = "", events: Sequence[str] = (), quip: str = "",
+    gym: str = "", events: Sequence[str] = (), quip: str = "", opener: str = "",
 ) -> str:  # fmt: skip
     """The written brief: classes, what's due soon, the gym, today's other events, weather, mail, the top of the
     to-do list, and one line of personality. The workout itself isn't here: it's in the vault's Training Hub."""
-    lines = [f"Morning. {now:%A, %B %-d}."]
+    lines = [opener or f"Morning. {now:%A, %B %-d}."]
     lines.append(campus.day_summary(schedule, now.date(), now))
     due = schedule.due_within(now, 3)
     if due:
@@ -49,7 +49,7 @@ def morning(
     if tasks:
         plain = [re.sub(r"[*_`~]", "", t).strip() for t in tasks[:3]]  # the vault's Markdown reads as clutter here
         lines.append("Top of your list: " + "; ".join(plain) + ".")
-    if quip:
+    if quip and not opener:
         lines.append(quip)
     return "\n".join(lines)
 

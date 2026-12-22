@@ -357,7 +357,7 @@ class ToolRunner:
 
     async def run(self, name: str, args: dict[str, Any]) -> str:
         from sommus.brain.loop import Notice, TextDelta
-        from sommus.interfaces.live import LOCKED, SILENT
+        from sommus.interfaces.live import LOCKED, SILENT, is_silent
 
         self.calls.append(name)
         if why := self.overheard(name):
@@ -374,6 +374,8 @@ class ToolRunner:
                             parts.append(f" ({event.text})")
                 gate = self.brain.gate
                 locked, reply = gate.pending is not None and not gate.unlocked, "".join(parts).strip() or "Done."
+                if is_silent(reply):
+                    reply = SILENT
             else:
                 result = await self.brain.call_tool(name, args, self.last_heard, model="sommus-talk")
                 locked, reply = result.decision == "needs_pin", result.text

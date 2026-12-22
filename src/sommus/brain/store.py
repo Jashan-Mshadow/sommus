@@ -13,7 +13,9 @@ from typing import Any
 PRICES = {
     "claude-opus-5": (5.00, 25.00),
     "claude-sonnet-5": (2.00, 10.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-4-5": (1.00, 5.00),
+    "claude-haiku-5-5": (0.10, 0.50),  # prompts up to 100k tokens; five times that above
 }
 WEB_SEARCH_USD = 0.01  # $10 per 1,000 searches
 
@@ -142,6 +144,14 @@ class Store:
             (limit,),
         ).fetchall()
         return [(tool, text, count, spent or 0.0) for tool, text, count, spent in rows]
+
+    def last_heard(self) -> datetime | None:
+        """When he last said or typed anything here. Sommus's own background turns ("[diary] ...") don't count, but a
+        live-mode tool call ("[gemini-live] louder") is him."""
+        for at, text in self._db.execute("SELECT started_at, user_text FROM turns ORDER BY id DESC LIMIT 60"):
+            if not text.startswith("[") or text.startswith("[gemini-live]"):
+                return datetime.fromisoformat(at)
+        return None
 
     def turns_between(self, since: str, until: str) -> list[tuple[str, str, str, str]]:
         """(started_at, user_text, reply, model) for every finished turn in [since, until), oldest first:
