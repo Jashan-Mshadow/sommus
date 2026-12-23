@@ -8,6 +8,7 @@ that other tools (the morning brief) can read instead of re-deriving the day.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import tomllib
@@ -326,19 +327,74 @@ def plan_ended(todo: Path, today: date) -> str | None:
     return heading if last < today else None
 
 
-def task_sections(todo: Path) -> tuple[list[str], list[str]]:
+ROW = re.compile(r"^\s*\|(?P<when>[^|]+)\|(?P<what>.+)\|\s*$")
+LINK = re.compile(r"\[\[([^]|]+)(?:\|[^]]+)?]]")
+CLAUSE = re.compile(r"(?<=\S)[.:;](?:\s+|$)")
+
+
+def planned(line: str, today: date) -> list[str]:
+    """What a row of the TODO note's "When | What" table has him doing today: "Tue Dec 22 - Tue Dec 29 | break: Sommus,
+    LeetCode (later)" gives ["Sommus", "LeetCode"] on any of those days, and nothing outside them."""
+    row = ROW.match(LINK.sub(r"\1", line))
+    days = []
+    for month, day in DATED.findall(row["when"]) if row else []:
+        with contextlib.suppress(ValueError):
+            on = date(today.year, MONTHS[month[:3].lower()], int(day))
+            # "Dec 29 - Jan 4": the year is whichever puts the day nearest today
+            days.append(min((on.replace(year=on.year + y) for y in (-1, 0, 1)), key=lambda d: abs((d - today).days)))
+    if not days or not min(days) <= today <= max(days):
+        return []
+    what = re.sub(r"\bPlan:.*$", "", re.sub(r"\([^)]*\)", "", row["what"]))
+    what = re.sub(r"[*`]", "", what).split(": ", 1)[-1]
+    return [item for part in re.split(r",|·|;", what) if (item := part.strip(" ."))]
+
+
+def short_title(task: str) -> str:
+    """A task's name without its history: the bold opening if there is one, else its first clause. A name of one or
+    two words says nothing alone ("Later", "ECE 150"), so it keeps the clause after it."""
+    plain = re.sub(r"\s*\([^()]*\)", "", re.sub(r"[`]", "", task))
+    bold = re.match(r"\*\*(.+?)\*\*[\s:.,]*(.*)", plain)
+    clauses = [bold[1], *CLAUSE.split(bold[2])] if bold else CLAUSE.split(plain)
+    clauses = [c for part in clauses if (c := part.replace("*", "").strip(" :.,"))]
+    if not clauses:
+        return ""
+    said = clauses[0]
+    if len(said.split()) <= 2 and len(clauses) > 1:
+        said = f"{said}: {clauses[1]}"
+    return said if len(said) <= 90 else said[:90].rsplit(" ", 1)[0]
+
+
+def task_sections(todo: Path, today: date | None = None, backlog: bool = True) -> tuple[list[str], list[str]]:
     """Unchecked items from the first section of the TODO note (the ranked list for right now), and from
-    the inbox of items added by voice or chat, which would otherwise never be read back."""
+    the inbox of items added by voice or chat, which would otherwise never be read back.
+
+    When the first section is a "When | What" table instead (since December 2026), the list for right now is what
+    that table has for today, then every open task in the other sections by its short name. Reading only the first
+    section's ticks then found nothing: "what's on my list" gave 3 of 34 items and no check-in ever had a topic.
+    `backlog=False` leaves those other sections out."""
     if not todo.exists():
         return [], []
-    ranked, added, sections, inbox = [], [], 0, False
+    today = today or date.today()
+    ranked, added, table, others = [], [], [], []
+    sections, section, has_table = 0, "", False
     for line in todo.read_text(errors="replace").splitlines():
         if line.startswith("## "):
             sections += 1
-            inbox = line.strip() == INBOX
-        elif (sections == 1 or inbox) and (m := TASK.match(line)):
-            item = re.sub(r"\[\[([^]|]+)(\|[^]]+)?]]", r"\1", m.group(1))
-            (added if inbox else ranked).append(re.sub(r"\s*\*\(added [\d-]+\)\*", "", item).strip())
+            section = line.strip()
+        elif m := TASK.match(line):
+            item = re.sub(r"\s*\*\(added [\d-]+\)\*", "", LINK.sub(r"\1", m.group(1))).strip()
+            if section == INBOX:
+                added.append(item)
+            elif sections == 1:
+                ranked.append(item)
+            elif sections and not section.startswith("## Done"):
+                others.append(short_title(item))
+        elif sections == 1 and line.lstrip().startswith("|"):
+            has_table = True
+            table += planned(line, today)
+    if has_table and not ranked:  # also on a day the table says nothing about: the list isn't clear then
+        named = {t.casefold() for t in table}
+        ranked = table + [t for t in others if backlog and t and t.split(":")[0].casefold() not in named]
     return ranked, added
 
 

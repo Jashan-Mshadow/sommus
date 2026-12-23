@@ -6,6 +6,7 @@ from sommus.nodes.laptop.server import server
 
 EXPECTED_TIERS = {
     "get_battery": "read",
+    "who_is_here": "read",
     "get_audio_output": "read",
     "list_embedded_files": "read",
     "find_contact": "read",

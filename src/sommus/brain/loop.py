@@ -143,6 +143,28 @@ class TurnDone:
 
 
 Event = TextDelta | ToolStarted | ToolFinished | Notice | TurnDone
+
+
+class Answer:
+    """The part of a turn worth saying or sending: what the model wrote after its last tool. Before a tool it thinks
+    aloud ("I need the next 7 days section itself."), which the phone and the voice used to read out too. Something
+    written before a tool still counts when nothing follows it."""
+
+    def __init__(self):
+        self.parts: list[str] = []
+        self.before = ""
+
+    def add(self, event: Event) -> None:
+        if isinstance(event, TextDelta):
+            self.parts.append(event.text)
+        elif isinstance(event, ToolStarted):
+            self.before, self.parts = "".join(self.parts).strip() or self.before, []
+
+    @property
+    def text(self) -> str:
+        return "".join(self.parts).strip() or self.before
+
+
 ConfirmFn = Callable[[str, dict[str, Any]], Awaitable[bool]]
 
 

@@ -42,7 +42,7 @@ from sommus import (
 )
 from sommus.brain import campus, diary, fastpath
 from sommus.brain.later import Later
-from sommus.brain.loop import Brain, Notice, TextDelta, ToolFinished, ToolStarted, TurnDone
+from sommus.brain.loop import Answer, Brain, Notice, ToolFinished, ToolStarted
 from sommus.brain.nodes import NodeHub, plain_error
 from sommus.brain.permissions import Policy
 from sommus.brain.store import Store
@@ -468,7 +468,7 @@ class Server:
 
     async def ask(self, text: str, many: bool = False) -> dict[str, Any]:
         """`many`: the Shortcut sent "v": 2 and runs every entry of `actions`; an older one runs only `action`."""
-        reply: list[str] = []
+        reply = Answer()
         notices: list[str] = []
 
         async def allow(name: str, args: dict) -> bool:
@@ -478,16 +478,12 @@ class Server:
             self.phone.present, self.phone.action, self.phone.actions, self.phone.many = True, {}, [], many
             try:
                 async for event in self.voice_brain.handle(text, allow):
-                    match event:
-                        case TextDelta(text=delta):
-                            reply.append(delta)
-                        case Notice(text=notice):
-                            notices.append(notice)
-                        case TurnDone():
-                            pass
+                    reply.add(event)
+                    if isinstance(event, Notice):
+                        notices.append(event.text)
             finally:
                 self.phone.present, self.phone.many = False, False
-        said = "".join(reply).strip() or "Done."
+        said = reply.text or "Done."
         actions = [dict(a) for a in self.phone.actions]
         from sommus.phone_more import tagged
 
@@ -601,7 +597,7 @@ class Server:
         return {"tools": self.hub.api_tools()}
 
     async def live_ask(self, body: dict) -> dict[str, Any]:
-        parts: list[str] = []
+        answer, notices = Answer(), ""
         tools: list[dict[str, Any]] = []  # what ran, for the app's activity feed
 
         async def allow(name: str, args: dict) -> bool:
@@ -609,15 +605,14 @@ class Server:
 
         async with self.brain.lock:
             async for event in self.relay_brain.handle(str(body.get("text", "")), allow):
-                if isinstance(event, TextDelta):
-                    parts.append(event.text)
-                elif isinstance(event, Notice):
-                    parts.append(f" ({event.text})")
+                answer.add(event)
+                if isinstance(event, Notice):
+                    notices += f" ({event.text})"
                 elif isinstance(event, ToolStarted):
                     tools.append({"name": event.name, "input": event.input})
                 elif isinstance(event, ToolFinished) and tools:
                     tools[-1].update(ok=not event.is_error, output=event.output[:200])
-        return {"reply": "".join(parts).strip(), "tools": tools, **self.gate_state()}
+        return {"reply": (answer.text + notices).strip(), "tools": tools, **self.gate_state()}
 
     async def live_tool(self, body: dict) -> dict[str, Any]:
         result = await self.relay_brain.call_tool(str(body["name"]), dict(body.get("args") or {}), str(body["asked"]))
@@ -637,7 +632,7 @@ class Server:
         changed = self.sleep.command(str(body.get("text", "")), "Mac")
         if changed:
             self.log(f"Hard sleep: {'on' if changed == 'sleep' else 'off'} (Mac)")
-            if changed == "wake" and night.is_night():  # the Mac makes no sound at night: confirm here, silently
+            if changed == "wake" and night.now_quiet():  # the Mac makes no sound at night: confirm here, silently
                 await self.tell("Awake. (It's night, so I said nothing out loud.)")
         return {"changed": changed, "asleep": self.sleep.asleep}
 
@@ -661,7 +656,7 @@ class Server:
     async def tell(self, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
         if not self.bot or self.sleep.asleep:
             return
-        silent = night.is_night()  # at night his phone doesn't buzz either: it waits on the lock screen
+        silent = night.now_quiet()  # at night his phone doesn't buzz either: it waits on the lock screen
         for chat in self.bot.allowed:
             with contextlib.suppress(Exception):
                 if silent:
@@ -844,6 +839,8 @@ class Server:
         topic = initiative.pick(state, clock, self._topics(now), self.store.last_heard())
         if topic is None or await self.busy(now):
             return
+        if topic.rank > 0 and await self.herald.away():
+            return  # small talk waits until he's back at the desk; something due tonight doesn't
         initiative.raised(state, topic, clock)  # first: a failed send must not come back every tick
         self._save_state()
         line = await self.writer.write(topic.moment, now)

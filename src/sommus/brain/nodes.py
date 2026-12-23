@@ -399,6 +399,11 @@ class NodeHub:
         self, remote: RemoteNode, tool_name: str, arguments: dict[str, Any]
     ) -> types.CallToolResult | None:
         """The tool's result, or None when the Mac can't be reached."""
+        if tool_name == "set_quiet":  # before the call: a goodnight counts here even when the Mac is asleep already
+            from sommus import night
+
+            with contextlib.suppress(OSError):
+                night.note_quiet(arguments)
         for _ in range(2):
             client = await remote.connected()
             if client is None:

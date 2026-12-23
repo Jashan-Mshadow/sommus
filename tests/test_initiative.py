@@ -157,13 +157,21 @@ async def test_the_server_asks_and_the_brain_hears_the_answer_in_context(monkeyp
     async def write(moment, now):
         return moment.fallback
 
+    at_desk = []
+
+    async def away():
+        return not at_desk
+
     server.busy = busy
-    server.herald = SimpleNamespace(deliver=deliver)
+    server.herald = SimpleNamespace(deliver=deliver, away=away)
     server.writer = SimpleNamespace(write=write)
     monkeypatch.setattr("sommus.server.campus.schedule_path", lambda: tmp_path / "none.toml")
     monkeypatch.setattr("sommus.server.campus.todo_path", lambda: tmp_path / "none.md")
     monkeypatch.setattr(Server, "check_in", REAL_CHECK_IN)
     now = NOON.astimezone()
+    await server.check_in(now)
+    assert sent == []  # the camera sees an empty chair: it waits
+    at_desk.append(True)
     await server.check_in(now)
     await server.check_in(now + timedelta(minutes=1))
     assert sent == [("check-in", "How did the quiz go?")]
@@ -283,3 +291,43 @@ async def test_old_thinking_is_never_sent_back_after_the_history_changed(tmp_pat
         brain._drop_thinking()
     assert [b.text for b in brain.messages[1]["content"]] == ["hello"]
     assert brain.messages[3]["content"][0]["text"]  # never an empty turn
+
+
+async def test_the_same_joke_twice_is_tried_again_once(writer):
+    vitamins = Moment("supplement reminder", "Not logged today: multivitamin.", "TEMPLATE")
+    first = said("Multivitamin, or is it still sitting on the counter?")
+    again = said("The multivitamin is still sitting on the counter, I take it.")
+    w, model, _ = writer(first, again, said("Multivitamin. It won't walk over."))
+    await w.write(vitamins, NOON)
+    assert await w.write(vitamins, NOON) == "Multivitamin. It won't walk over."
+    assert "sitting on the counter" in model.requests[-1]["messages"][0]["content"].split("first try")[1]
+
+    w, model, _ = writer(first, again, again)
+    await w.write(vitamins, NOON)
+    # an echo still beats the template, which never changes at all
+    assert await w.write(vitamins, NOON) == "The multivitamin is still sitting on the counter, I take it."
+    assert len(model.requests) == 3  # one retry, never a loop
+
+
+def test_the_facts_own_words_may_come_back():
+    due = Moment("deadline check", "The physics quiz is due today at 5:00 PM.", "T", ("5:00 PM",))
+    line = "The physics quiz is due today at 5:00 PM. Done?"
+    assert initiative.repeats(line, due, ["The physics quiz is due today at 5:00 PM. Ready?"]) == ""
+
+
+def test_only_what_comes_after_the_last_tool_is_the_answer():
+    from sommus.brain.loop import Answer, Notice, TextDelta, ToolStarted
+
+    def answer(*events):
+        a = Answer()
+        for event in events:
+            a.add(event)
+        return a.text
+
+    tool = ToolStarted("read_note", {}, None)
+    assert answer(TextDelta("Checking."), tool, TextDelta("I need the "), tool, TextDelta("Nothing's due.")) == (
+        "Nothing's due."
+    )
+    assert answer(TextDelta("Lamp's off."), tool) == "Lamp's off."  # said before the tool, nothing after
+    assert answer(TextDelta("Two "), TextDelta("parts."), Notice("x")) == "Two parts."
+    assert answer() == ""

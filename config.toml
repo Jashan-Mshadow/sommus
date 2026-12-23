@@ -264,6 +264,13 @@ model = "yolo11n.pt"             # or "yoloe-11s-seg-pf.pt": a far larger vocabu
 fps = 2
 strangers = true                 # the stranger protocol (stranger.py); false = never greet or alert
 
+[face]
+# Jashan's face from the Mac's webcam (nodes/camera/presence.py, docs/decisions/0026), until the room camera is up.
+# `sommus face learn` first, then true here: while `sommus live` runs the camera stays on (its green light too), looks
+# once a second, and check-ins wait until he's at the desk. Numbers and pictures of him stay in data/ on this Mac.
+enabled = false
+webcam = 0
+
 [stress]
 # Opt-in (stress.py): a guess from context (exams in 3 days, late nights, TODO load, his own words) that adds one
 # note to a request when he seems stressed, so the reply is short and concrete. Never shown to anyone else.

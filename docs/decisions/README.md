@@ -30,3 +30,5 @@ The numbers behind them are in [MEASUREMENTS.md](../MEASUREMENTS.md) (regenerate
 | [23](0023-talk-fast-path-early-tool-start.md) | Talk starts quick tools at once through the fast path: 2.39 s to 0.63 s |
 | [24](0024-local-vision-with-mlx-vlm.md) | A frame can be described on the Mac (Qwen3-VL-2B 0.2-0.3 s); library versions to review |
 | [25](0025-speaks-first-in-its-own-words.md) | Sommus starts conversations, words its own nudges, ignores the room in local mode; Haiku 5.5 for the brain |
+| [26](0026-his-face-from-the-macs-webcam.md) | His face learnt from the Mac's webcam (YuNet + SFace, on the CPU); a laptop only knows him, never greets strangers |
+| [27](0027-amphionlive-waits-for-the-m5.md) | AmphionLive (open full-duplex voice) can't run on the 8 GB Air; a trial script for the M5 Pro |

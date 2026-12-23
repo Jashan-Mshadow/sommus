@@ -4018,6 +4018,9 @@ camera = [
     { name = "opencv-python-headless" },
     { name = "ultralytics" },
 ]
+face = [
+    { name = "opencv-python-headless" },
+]
 talk = [
     { name = "parakeet-mlx", marker = "sys_platform == 'darwin'" },
     { name = "pipecat-ai", extra = ["openai"], marker = "sys_platform == 'darwin'" },
@@ -4050,6 +4053,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.3" },
     { name = "onnxruntime", marker = "sys_platform == 'darwin'", specifier = ">=1.30.0" },
     { name = "opencv-python-headless", marker = "extra == 'camera'", specifier = ">=4.10" },
+    { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=4.10" },
     { name = "parakeet-mlx", marker = "sys_platform == 'darwin' and extra == 'talk'", specifier = ">=0.8.0" },
     { name = "pipecat-ai", extras = ["local-smart-turn-v3", "openai", "silero"], marker = "sys_platform == 'darwin' and extra == 'talk'", specifier = ">=1.17.0" },
     { name = "prompt-toolkit", specifier = ">=3.0.53" },
@@ -4066,7 +4070,7 @@ requires-dist = [
     { name = "sounddevice", marker = "sys_platform == 'darwin'", specifier = ">=0.5.6" },
     { name = "ultralytics", marker = "extra == 'camera'", specifier = ">=8.3" },
 ]
-provides-extras = ["talk", "camera", "vision"]
+provides-extras = ["talk", "face", "camera", "vision"]
 
 [package.metadata.requires-dev]
 dev = [

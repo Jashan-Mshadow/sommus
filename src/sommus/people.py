@@ -156,6 +156,22 @@ class People:
         self._add(person, face, voice, now)
         return person
 
+    def learn_faces(self, name: str, vectors: list, level: str = "owner", now: datetime | None = None) -> Person:
+        """A fresh set of looks for someone, in place of the old ones (their voice samples stay)."""
+        if not vectors:
+            raise ValueError("no looks to learn from")
+        person = self.enroll(name, level=level, now=now)
+        self._vectors[person.id]["face"] = [_unit(v) for v in vectors[-MAX_SAMPLES:]]
+        self._save(person.id)
+        return person
+
+    def forget_faces(self, words: str) -> Person | None:
+        person = self.find(words)
+        if person is not None:
+            self._vectors[person.id]["face"] = []
+            self._save(person.id)
+        return person
+
     def _add(self, person: Person, face, voice, now: datetime) -> None:
         for kind, vector in (("face", face), ("voice", voice)):
             if vector is None:

@@ -1,4 +1,4 @@
-"""Frames from an RTSP URL or a video file, sampled at `fps`, downscaled to `width`. In memory only."""
+"""Frames from a webcam (its number), an RTSP URL or a video file, at `fps`, downscaled to `width`. In memory only."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 
 def frames(
-    source: str, fps: float = 2.0, width: int = 640, realtime: bool | None = None
+    source: int | str, fps: float = 2.0, width: int = 640, realtime: bool | None = None
 ) -> Iterator[tuple[float, object]]:
     """(seconds since start, BGR frame) at about `fps`. A file is read as fast as asked for unless `realtime`; a
     stream (rtsp://) is always real time and reconnects are left to the caller."""
@@ -15,16 +15,16 @@ def frames(
 
     capture = cv2.VideoCapture(source)
     if not capture.isOpened():
-        raise RuntimeError(f"Can't open the video source ({'a stream' if '://' in source else 'a file'}).")
-    stream = "://" in source
+        kind = "the webcam" if isinstance(source, int) else "a stream" if "://" in source else "a file"
+        raise RuntimeError(f"Can't open the video source ({kind}).")
+    stream = isinstance(source, int) or "://" in source
     realtime = stream if realtime is None else realtime
     native = capture.get(cv2.CAP_PROP_FPS) or 25.0
     step = max(1, round(native / fps)) if not stream else 1
     index, last, start = 0, -1e9, time.monotonic()
     try:
         while True:
-            ok, frame = capture.read()
-            if not ok:
+            if not capture.grab():  # decoding is left for the frames that are used
                 return
             t = time.monotonic() - start if stream else index / native
             index += 1
@@ -33,6 +33,9 @@ def frames(
                     continue
             elif (index - 1) % step:
                 continue
+            ok, frame = capture.retrieve()
+            if not ok:
+                return
             last = t
             height, w = frame.shape[:2]
             if w > width:

@@ -133,3 +133,28 @@ async def test_telegram_is_silent_at_night(tmp_path, monkeypatch):
         monkeypatch.setattr(night, "FORCED", False)
         await sommus.tell("A reminder.")
     assert sent == [True, False]
+
+
+def test_a_goodnight_said_early_reaches_the_server_too(clock_decides, tmp_path, monkeypatch):
+    """The flag file is written on the Mac: from "goodnight" to 23:30 the server's messages still buzzed the phone."""
+    monkeypatch.setattr(night, "default_data_dir", lambda: tmp_path)
+    night.note_quiet({"on": True})  # plain quiet mode isn't night
+    assert not (tmp_path / night.FLAG).exists()
+    night.note_quiet({"on": True, "until_morning": True})
+    assert night.now_quiet()
+    night.note_quiet({"on": False})
+    assert not (tmp_path / night.FLAG).exists()
+
+
+async def test_the_hub_notes_a_goodnight_even_with_the_mac_asleep(clock_decides, tmp_path, monkeypatch):
+    from sommus.brain.nodes import NodeHub
+
+    monkeypatch.setattr(night, "default_data_dir", lambda: tmp_path)
+
+    class Asleep:
+        async def connected(self):
+            return None
+
+    hub = NodeHub.__new__(NodeHub)
+    assert await hub._call_remote(Asleep(), "set_quiet", {"on": True, "until_morning": True}) is None
+    assert (tmp_path / night.FLAG).exists()

@@ -619,6 +619,7 @@ def _asks_for_todo(tokens: list[str]) -> bool:
 def say_tasks(tasks: list[str], added: list[str] | None = None, shown: int = 5) -> str:
     def plain(items: list[str]) -> str:
         # Markdown and emoji (⏭️, ☐) read aloud as noise.
+        items = [re.sub(r"(?<=\w)_(?=\w)", " ", t) for t in items]  # phone_timer: "phone timer"
         return "; ".join(re.sub(r"[*_~`]|[^\w\s,.;:'\"()&/+–—-]", "", t).strip() for t in items)
 
     added = added or []

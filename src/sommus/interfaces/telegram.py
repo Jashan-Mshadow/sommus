@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx2
 
-from sommus.brain.loop import Brain, Notice, TextDelta, ToolStarted, TurnDone
+from sommus.brain.loop import Answer, Brain, Notice, ToolStarted, TurnDone
 from sommus.brain.nodes import NodeHub
 from sommus.brain.permissions import Policy
 from sommus.brain.pin import redact, split_pin
@@ -198,15 +198,14 @@ class Bot:
             await self._turn(chat, text, log)
 
     async def _turn(self, chat: int, text: str, log) -> None:
-        reply, tools, notices, cost = [], [], [], 0.0
+        reply, tools, notices, cost = Answer(), [], [], 0.0
 
         async def allow(name: str, args: dict) -> bool:
             return True  # full permission, same as the terminal
 
         async for event in self.brain.handle(text, allow):
+            reply.add(event)
             match event:
-                case TextDelta(text=delta):
-                    reply.append(delta)
                 case ToolStarted(name=name):
                     tools.append(name)
                     await self.call("sendChatAction", chat_id=chat, action="typing")
@@ -215,7 +214,7 @@ class Bot:
                 case TurnDone(cost_usd=spent):
                     cost = spent
 
-        body = "".join(reply).strip() or "(nothing to say)"
+        body = reply.text or "(nothing to say)"
         if notices:
             body += "\n\n" + "\n".join(f"! {n}" for n in notices)
         if tools:

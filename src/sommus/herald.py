@@ -43,7 +43,9 @@ class Herald:
         """The nudges' own quiet hours, or night (no sound at all while he sleeps: sommus/night.py)."""
         from sommus import night
 
-        return in_quiet_hours(now.time(), self.quiet_from, self.quiet_until) or night.is_night(now)
+        return in_quiet_hours(now.time(), self.quiet_from, self.quiet_until) or night.is_night(
+            now, data_dir=night.default_data_dir()
+        )
 
     def can_speak(self, now: datetime) -> bool:
         return self.enabled and not self.quiet(now) and self.hub.reachable(self.node)
@@ -81,6 +83,19 @@ class Herald:
         except TimeoutError:
             return True
         return result.is_error or "(muted)" in result.text
+
+    async def away(self) -> bool:
+        """True only when the Mac's camera is watching and nobody is in front of it (nodes/camera/presence.py). No
+        camera, no answer or an older Mac: not away, so nothing is held back."""
+        from sommus.nodes.camera.presence import NOBODY
+
+        if not self.hub.reachable(self.node):
+            return False
+        try:
+            result = await asyncio.wait_for(self.hub.call_on(self.node, "who_is_here", {}), SAY_TIMEOUT)
+        except TimeoutError:
+            return False
+        return not result.is_error and result.text.strip() == NOBODY
 
     async def private_audio(self) -> bool:
         """True when the Mac's sound goes to AirPods or other headphones: then only he hears it, so a nudge may be

@@ -30,6 +30,7 @@ from sommus.brain.store import Store, Usage
 MODEL = "claude-haiku-5-5"
 OFFLINE = False  # tests pin it (tests/conftest.py): no model call, the templates speak
 TIMEOUT_SECONDS = 6.0
+TRIES = 2
 MAX_CHARS = 240
 LATELY = 8  # lines said first that the writer sees, so it doesn't repeat itself
 
@@ -93,6 +94,23 @@ def _numbers(text: str) -> set[str]:
     return found
 
 
+SAME_WORDS = 4  # this many words in a row from a recent line, and it's the same joke again
+
+
+def _runs(text: str) -> set[tuple[str, ...]]:
+    words = re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
+    return {tuple(words[i : i + SAME_WORDS]) for i in range(len(words) - SAME_WORDS + 1)}
+
+
+def repeats(line: str, moment: Moment, lately: Iterable[str]) -> str:
+    """The words `line` shares with something said lately, or ''. The facts' own words may come back: they have to."""
+    new = _runs(line) - _runs(moment.facts)
+    for old in lately:
+        if shared := new & _runs(old):
+            return " ".join(min(shared))
+    return ""
+
+
 def problem(line: str, moment: Moment) -> str:
     """Why a written line can't be used, or ''."""
     if not line:
@@ -135,13 +153,21 @@ class Writer:
         self.lately = [*self.lately, line][-LATELY:]
 
     async def write(self, moment: Moment, now: datetime) -> str:
-        """The moment in Sommus's own words, or its fallback. Never raises, never takes longer than the timeout."""
-        line = await self._written(moment, now) if self.enabled and not OFFLINE and self.affordable() else ""
+        """The moment in Sommus's own words, or its fallback. Never raises, and never holds a nudge up for long: a
+        line that's wrong, or that echoes one said lately, is tried once more with the reason. An echo is still better
+        than the template (which is the same every time), so it's used when the second try is no better."""
+        line = why = ""
+        for _ in range(TRIES if self.enabled and not OFFLINE and self.affordable() else 0):
+            written, why = await self._written(moment, now, why)
+            line = written or line
+            if not why:  # good, or no answer at all: asking again would only take longer
+                break
         line = line or moment.fallback
         self.said(line)
         return line
 
-    async def _written(self, moment: Moment, now: datetime) -> str:
+    async def _written(self, moment: Moment, now: datetime, refused: str = "") -> tuple[str, str]:
+        """(the line or "", what's wrong with it or ""). Both empty: the model didn't answer."""
         system = SYSTEM.format(
             name=self.name,
             user=self.user,
@@ -154,6 +180,8 @@ class Writer:
             f"It is {now:%A} {part_of_day(now)}. This is a {moment.kind}.\nFacts:\n{moment.facts}\n\n"
             f"You said lately:\n{lately}"
         )
+        if refused:
+            content += f"\n\nYour first try couldn't be used: {refused}. Write a different one."
         usage = Usage()
         try:
             response = await asyncio.wait_for(
@@ -168,7 +196,7 @@ class Writer:
             )
         except Exception as e:  # offline, slow, out of credit: the template says it
             self.log(f"Initiative: {type(e).__name__}, used the template for the {moment.kind}")
-            return ""
+            return "", ""
         usage.add(response.usage)
         line = " ".join("".join(b.text for b in response.content if getattr(b, "type", "") == "text").split())
         line = line.strip('"“” ')
@@ -176,9 +204,10 @@ class Writer:
         turn = self.store.start_turn(f"[initiative] {moment.kind}")
         self.store.finish_turn(turn, f"not used: {why}" if why else line, "ok", self.model, usage)
         if why:
-            self.log(f"Initiative: used the template for the {moment.kind} ({why})")
-            return ""
-        return line
+            self.log(f"Initiative: a {moment.kind} line wasn't used ({why})")
+            return "", why
+        again = repeats(line, moment, self.lately)
+        return line, f'you said "{again}" lately' if again else ""
 
 
 # --------------------------------------------------------------------------------- when to start a conversation
@@ -303,7 +332,7 @@ def todo_topics(tasks: Sequence[str]) -> list[Topic]:
                 ask=True,
             ),
         )
-        for task in tasks[:3]
+        for task in tasks[:5]
     ]
 
 

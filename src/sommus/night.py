@@ -77,6 +77,16 @@ def going_to_sleep(data_dir: Path, now: datetime | None = None, settings: dict |
     return until
 
 
+def note_quiet(arguments: dict, data_dir: Path | None = None) -> None:
+    """`set_quiet` went to the Mac: the server keeps its own note of a goodnight. Its flag file is on the Mac, so
+    between "goodnight" and 23:30 the server's own messages still buzzed the phone."""
+    folder = data_dir or default_data_dir()
+    if arguments.get("on") and arguments.get("until_morning"):
+        going_to_sleep(folder)
+    elif arguments.get("on") is False:
+        (folder / FLAG).unlink(missing_ok=True)
+
+
 def is_night(now: datetime | None = None, settings: dict | None = None, data_dir: Path | None = None) -> bool:
     """True inside the quiet hours, or after a goodnight until the morning. `[night] enabled = false` turns it off."""
     if FORCED is not None:

@@ -80,6 +80,16 @@ def get_battery() -> str:
 
 
 @tool(READ)
+def who_is_here() -> str:
+    """Who is in front of the Mac right now, from its camera, and since when. Use for "who's here", "can you see me".
+    Only knows when the camera is watching (`sommus face watch`); it never sends or saves a picture."""
+    from sommus import config
+    from sommus.nodes.camera import presence
+
+    return presence.read(config.ROOT / "data" / "presence.json")
+
+
+@tool(READ)
 def get_volume() -> str:
     """Get the Mac's output volume (0-100) and whether sound is muted — also answers "is it loud"."""
     return _describe_volume(macos.volume())

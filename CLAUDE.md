@@ -21,6 +21,7 @@ sommus diary [day|words]              # what the nightly diary remembers, + open
 sommus diary write                    # write up the last 24 h now instead of at 03:30 (Haiku, ~1¢) · `diary forget <words|date>`
 sommus live                           # Mac, the one window to keep open: uses the server's brain + serves the Mac's tools
 sommus node                           # Mac: only the Mac's tools for the server, without live mode (Terminal.app)
+sommus face learn|test|watch|status|forget  # Mac: his face from the webcam, in Terminal (scripts/face.sh from a worktree)
 sommus voiceprint                     # Mac: learn Jashan's voice (voice ID replaces the PIN for his voice)
 ssh sommus-brain 'journalctl -u sommus -f'   # the always-on brain (systemd unit `sommus`, SOMMUS_ROLE=server)
 scripts/deploy.sh                     # after pushing: pull on the server, restart, health check, auto rollback
@@ -59,6 +60,7 @@ Decisions and their reasons: `docs/decisions/`. Add one when a choice is measure
 | `src/sommus/nodes/laptop/windows.py` · `terminal.py` | window snapping/moving (System Events, needs Accessibility; Quartz lists without it) · Terminal tabs: list, read, open, send text/keys, close finished ones; the `sommus live` window is never touched |
 | `src/sommus/nodes/laptop/screen.py` | screen-aware tools: `read_screen`, `find_on_screen`, `click_text`, `type_into` (Accessibility + Vision OCR, positions in global screen points, output is outside content) |
 | `src/sommus/nodes/laptop/speak.py` | `announce` / `set_quiet` on the Mac: Kokoro, else `say`; silent when muted or quiet |
+| `src/sommus/nodes/camera/faces.py` · `presence.py` | face models (YuNet, SFace) · learning his face, who's at the desk (`data/presence.json`, `who_is_here`); docs/decisions/0026 |
 | `src/sommus/interfaces/speaker.py` | voice ID: WeSpeaker embeddings, voiceprint, check; `Gate.vouch` in brain/pin.py |
 | `scripts/autostart.sh` | `install`/`uninstall`: `sommus live` opens in Terminal at login |
 | `docs/IPHONE.md` | building the Action Button Shortcut |

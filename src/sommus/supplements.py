@@ -127,7 +127,7 @@ def moment(slot: dict, lacking: Sequence[str], misses: dict, template: str):
     days = min((misses.get(c, {}).get("streak", 1) for c in lacking), default=1)
     if days > 1:
         facts += f" This is day {days} in a row they weren't logged by now."
-    return Moment("supplement nudge", facts, template, ask=True)
+    return Moment("supplement nudge", facts, template)  # told, not asked: four "have you had it?" a day is a form
 
 
 # ---- "I took my creatine": a report that is logged by plain code, with no model and no PIN ----

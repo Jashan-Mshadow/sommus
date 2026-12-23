@@ -50,3 +50,17 @@ It let 3 of 16 room lines through against 1. The shortcut that skipped the check
 ## Not tested
 
 Nothing here has run with a real microphone, on the server, or with Telegram.
+
+## Found by rehearsing whole days (2026-12-22, later)
+
+The real server and brain ran in a sandbox copy, with the clock stepped from 7:00 to 23:50 for up to three days.
+
+- **No check-in ever fired, and "what's on my to-do list" gave 3 of 34 items.** The TODO note's first section had
+  become a "When | What" table, and only ticks were read. `campus.task_sections` now reads the table's row for today,
+  then every open task by its short name.
+- **It thought aloud.** "I need the next 7 days section itself" was sent as part of the answer on the phone, on
+  Telegram and out loud. Only what comes after the last tool is the answer now (`loop.Answer`).
+- **The same joke came back a day later.** A line that shares four words in a row with a recent one is written again,
+  once. If the second is no better it is still used: the template would repeat every day.
+- **Supplement nudges tell, they don't ask.** Four "have you had it?" a day read like a form.
+- **"Goodnight" before 23:30** now reaches the server, so its messages stop buzzing the phone from then on.

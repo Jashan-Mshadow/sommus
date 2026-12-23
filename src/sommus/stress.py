@@ -123,7 +123,8 @@ def open_task_count(todo: Path) -> int:
     try:
         from sommus.brain import campus
 
-        return len(campus.open_tasks(todo, limit=999))
+        ranked, added = campus.task_sections(todo, backlog=False)  # someday items aren't pressure
+        return len(ranked) + len(added)
     except Exception:
         return 0
 

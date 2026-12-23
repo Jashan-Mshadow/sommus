@@ -192,3 +192,62 @@ def test_a_class_in_progress_is_said_to_be_on_now_and_a_finished_day_is_empty():
 def test_tomorrow_alone_skips_today():
     said = campus.agenda(AGENDA, at("2026-09-21 13:00"), ["tomorrow"])
     assert "left today" not in said and "MATH 117" not in said and "ECE 105 lecture" in said
+
+
+TABLE_NOTE = """# TODO
+
+## 📅 The next 7 days
+
+| When | What |
+|---|---|
+| **Tue Dec 22 - Tue Dec 29** | break, no hardware: robot branch, **LeetCode** (later). Plan: [[Break (Dec 22)]] |
+| **Wed Dec 30** | home, hardware available |
+| **Coming up** | something closes Jan 6 |
+
+## 🎓 School
+- [x] **Done thing**
+- [ ] **ECE 150 Project 4 IOU (Nov 23):** a long story about why. Next: more of it.
+- [ ] **MATH 115:** read chapter 2. Then the rest
+
+## Non-school
+- [ ] **LeetCode (NeetCode):** Two Sum next
+- [ ] Later: try the switch (sim2real)
+- [ ] Message a friend
+
+## 📥 Inbox
+- [ ] fix phone_timer *(added 2026-11-28)*
+
+## Done (recent)
+- [ ] never read
+"""
+
+
+def test_a_table_first_section_gives_todays_plan_then_every_other_open_task_by_name(tmp_path):
+    """Read as ticks only, this shape gave an empty list: "what's on my list" missed nearly everything."""
+    todo = tmp_path / "TODO.md"
+    todo.write_text(TABLE_NOTE)
+    rest = [
+        "ECE 150 Project 4 IOU",
+        "MATH 115: read chapter 2",
+        "Later: try the switch",
+        "Message a friend",
+    ]
+    ranked, added = campus.task_sections(todo, date(2026, 12, 23))
+    assert ranked == ["robot branch", "LeetCode", *rest]
+    assert added == ["fix phone_timer"]
+    assert campus.task_sections(todo, date(2026, 12, 30))[0][:2] == ["home", "hardware available"]
+    # a day the table doesn't cover still has a list
+    assert campus.task_sections(todo, date(2027, 1, 3))[0] == [
+        *rest[:2],
+        "LeetCode: Two Sum next",
+        *rest[2:],
+    ]
+    assert campus.task_sections(todo, date(2026, 12, 23), backlog=False)[0] == ["robot branch", "LeetCode"]
+
+
+def test_a_planned_row_can_cross_new_year():
+    row = "| Tue Dec 29 - Mon Jan 4 | rest: books, films |"
+    assert campus.planned(row, date(2026, 12, 31)) == ["books", "films"]
+    assert campus.planned(row, date(2027, 1, 4)) == ["books", "films"]
+    assert campus.planned(row, date(2027, 1, 5)) == []
+    assert campus.planned("| When | What |", date(2027, 1, 4)) == []

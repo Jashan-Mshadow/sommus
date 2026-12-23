@@ -29,7 +29,7 @@ from rich.markup import escape
 
 from sommus import config, evals
 from sommus.brain import pin
-from sommus.brain.loop import Brain, Notice, TextDelta, ToolFinished, ToolStarted, TurnDone
+from sommus.brain.loop import Answer, Brain, Notice, TextDelta, ToolFinished, ToolStarted, TurnDone
 from sommus.brain.nodes import NodeHub
 from sommus.brain.permissions import Policy, Tier
 from sommus.brain.store import Store
@@ -668,6 +668,32 @@ def keep_mac_awake() -> bool:
     return True
 
 
+def watch_face(cfg: config.Config) -> None:
+    """`[face] enabled`: keep an eye on whether he's at the Mac while live mode runs. In a daemon thread, so the
+    camera goes off with the window; whatever goes wrong with it, live mode carries on."""
+    if not config.section("face").get("enabled"):
+        return
+
+    def run() -> None:
+        try:
+            from sommus.nodes.camera import presence
+            from sommus.nodes.camera.faces import FaceFinder
+            from sommus.people import People
+
+            people = People(cfg.data_dir / "people")
+            me = people.find(cfg.user)
+            if me is None or not people.samples(me, "face"):
+                console.print("[dim]  Face: not learnt yet (`sommus face learn`), so the camera stays off.[/]")
+                return
+            seen = presence.Presence(people, presence.Pictures(cfg.data_dir / "faces"), cfg.user)
+            webcam = int(config.section("face").get("webcam", 0))
+            presence.watch(webcam, FaceFinder(cfg.data_dir / "models"), seen, cfg.data_dir / "presence.json")
+        except Exception as e:
+            console.print(f"[dim]  Face: the camera is off ({escape(f'{type(e).__name__}: {e}'[:120])}).[/]")
+
+    threading.Thread(target=run, name="face", daemon=True).start()
+
+
 async def live_chat() -> None:
     """Talk to Sommus through Gemini Live: say "Hey Sommus", then talk like you would to a person — interrupt
     it, change your mind mid-sentence. Sommus keeps the wake word, the tools, the PIN and the rules."""
@@ -867,17 +893,16 @@ async def live_chat() -> None:
         async def allow(name: str, args: dict[str, Any]) -> bool:
             return True
 
-        parts: list[str] = []
+        answer, notices = Answer(), ""
         try:
             async with brain.lock:
                 async for event in brain.handle(request, allow):
-                    if isinstance(event, TextDelta):
-                        parts.append(event.text)
-                    elif isinstance(event, Notice):
-                        parts.append(f" ({event.text})")
+                    answer.add(event)
+                    if isinstance(event, Notice):
+                        notices += f" ({event.text})"
+            reply = (answer.text + notices).strip()
         except Exception:  # the network is down too, so nothing else can answer: say so, locally and plainly
-            parts = ["I can't reach the network right now."]
-        reply = "".join(parts).strip()
+            reply = "I can't reach the network right now."
         if not reply or live.is_silent(reply):
             return
         console.print(f"[bold magenta]sommus ›[/] {escape(reply)}")
@@ -1230,6 +1255,7 @@ async def live_chat() -> None:
             float(settings.get("memory_limit_mb", 3000)),
             busy=lambda: engine_io.conversation_open or engine_io.speaking,
         ).start()
+        watch_face(cfg)
         pumping = asyncio.create_task(pump())
         following = asyncio.create_task(follow_server_sleep()) if use_server else None
         while True:
@@ -1451,6 +1477,113 @@ def make_voiceprint() -> None:
         f"\n[green]✓[/] Voiceprint saved ({path.relative_to(config.ROOT)}). Your sentences scored {own}; "
         f"it accepts {voiceprint.threshold:.2f} and up. Restart [bold]sommus voice[/] or [bold]sommus live[/]."
     )
+
+
+FACE_HELP = "usage: sommus face learn | test | watch | status | forget"
+
+
+def face(action: str | None, video: str | None = None) -> None:
+    """Jashan's face, from this Mac's webcam (nodes/camera/presence.py). Run it in Terminal: macOS asks once whether
+    Terminal may use the camera. `video`: a file instead of the webcam."""
+    from sommus.nodes.camera import presence
+    from sommus.people import People
+
+    cfg = config.load()
+    people, pictures = People(cfg.data_dir / "people"), presence.Pictures(cfg.data_dir / "faces")
+    me = people.find(cfg.user)
+    looks = len(people.samples(me, "face")) if me else 0
+    if action == "status":
+        console.print(f"{looks} looks at {cfg.user} learnt, {pictures.count()} pictures kept. ", end="")
+        console.print(presence.read(cfg.data_dir / "presence.json"))
+        return
+    if action == "forget":
+        people.forget_faces(cfg.user)
+        console.print(f"[green]✓[/] Forgot {looks} looks and deleted {pictures.forget()} pictures.")
+        return
+    if action not in ("learn", "test", "watch"):
+        console.print(FACE_HELP)
+        return
+    if action != "learn" and not looks:
+        console.print("I don't know your face yet: run [bold]sommus face learn[/] first.")
+        return
+    try:
+        from sommus.nodes.camera.faces import FaceFinder
+        from sommus.nodes.camera.frames import frames
+
+        finder = FaceFinder(cfg.data_dir / "models")
+    except ImportError:
+        console.print("The camera library isn't installed yet. This adds it (about 90 MB):")
+        console.print(f'uv pip install --python "{sys.executable}" "opencv-python-headless>=4.10"', soft_wrap=True)
+        return
+    source = video or int(config.section("face").get("webcam", 0))
+    try:
+        if action == "learn":
+            console.print(
+                f"[bold magenta]{cfg.name}[/] [dim]· learning your face[/]\nAbout a minute, just you in view. It "
+                "keeps numbers and small pictures of your face, in this Mac's data folder only. `sommus face forget` "
+                "deletes them. Ctrl+C stops."
+            )
+            learn_face(cfg.user, people, pictures, frames(source, fps=6), finder)
+        elif action == "test":
+            console.print("Who I see, for 15 seconds. Move around, look away, come back.")
+            test_face(people, frames(source, fps=2), finder)
+        else:
+            console.print("Watching. Ctrl+C stops, and the camera goes off.")
+            presence.watch(
+                source, finder, presence.Presence(people, pictures, cfg.user), cfg.data_dir / "presence.json",
+                changed=lambda what, name: console.print(f"{datetime.now():%-I:%M:%S %p}  {name} {what}"),
+            )  # fmt: skip
+    except RuntimeError as e:
+        console.print(
+            f"[red]{escape(str(e))}[/] If macOS just asked about the camera, say yes and run this again. Otherwise: "
+            "System Settings > Privacy & Security > Camera > Terminal."
+        )
+
+
+def learn_face(name: str, people, pictures, stream, finder) -> bool:
+    from sommus.nodes.camera import presence
+
+    looks = presence.learn(stream, finder, lambda line: console.print(line))
+    if len(looks) < 8:
+        console.print(f"[red]Only {len(looks)} good looks; nothing was changed.[/] Try again facing a window or lamp.")
+        return False
+    people.learn_faces(name, [look.vector for look in looks])
+    for look in looks:
+        pictures.keep(look, "learnt")
+    vectors = np.stack([look.vector for look in looks])
+    alike = vectors @ vectors.T - 2 * np.eye(len(looks))
+    least, needed = float(alike.max(axis=1).min()), people.thresholds["face"]
+    console.print(
+        f"[green]✓[/] Learnt {len(looks)} looks. Each one matches another at {least:.2f} or better; it takes "
+        f"{needed:.2f} to be called you."
+    )
+    if least < needed:
+        console.print("[yellow]That's lower than I'd like. Run it once more in better light.[/]")
+    return True
+
+
+def test_face(people, stream, finder, seconds: float = 15) -> None:
+    from sommus.nodes.camera.faces import GOOD
+
+    seen: dict[str, int] = {}
+    line = ""
+    for t, frame in stream:
+        if t > seconds:
+            break
+        said = []
+        for look in finder(frame):
+            if look.quality < GOOD:
+                said.append("a face, too blurry or side on to tell")
+                continue
+            found = people.recognize(face=look.vector)
+            who = found.person.name if found.known else "someone I don't know"
+            seen[who] = seen.get(who, 0) + 1
+            said.append(who)
+        now = ", ".join(said) or "nobody"
+        if now != line:
+            console.print(f"{t:4.0f}s  {now}")
+            line = now
+    console.print("Clear looks: " + (", ".join(f"{who} {n}" for who, n in seen.items()) or "none"))
 
 
 def set_pin() -> None:
@@ -1872,6 +2005,7 @@ def main() -> None:
             "serve",
             "node",
             "voiceprint",
+            "face",
             "diary",
             "ui",
             "sleep-hash",
@@ -1889,7 +2023,7 @@ def main() -> None:
     )
     parser.add_argument("--only", help="with `eval`: only commands containing this text")
     parser.add_argument("--gemini", action="store_true", help="with `voices`: hear Gemini Live's voices instead")
-    parser.add_argument("--file", help="with `talk`: say this WAV instead of using the mic (no speaker)")
+    parser.add_argument("--file", help="with `talk`: say this WAV instead of using the mic · with `face`: a video file")
     parser.add_argument("--out", help="with `talk --file`: write the spoken reply here")
     parser.add_argument("--fake-tools", action="store_true", help="with `talk`: no server; tools only pretend")
     parser.add_argument("--fast-path", action="store_true", help="with `talk`: quick tools skip the model")
@@ -1922,6 +2056,8 @@ def main() -> None:
             set_pin()
         elif args.command == "voiceprint":
             make_voiceprint()
+        elif args.command == "face":
+            face(args.tool_name, args.file)
         elif args.command == "today":
             show_today()
         elif args.command == "diary":
