@@ -768,6 +768,8 @@ class Server:
         if not nodes:
             return
         settings = config.section("status")
+        if not settings.get("mac_alert", True):  # the Mac is off on purpose: the server and the phone are all he wants
+            return
         up = all(self.hub.reachable(name) for name in nodes)
         event = status.presence.observe(
             up,

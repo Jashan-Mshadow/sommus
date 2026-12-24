@@ -191,8 +191,9 @@ async def test_yesterdays_held_items_are_not_carried_over(server, vault):  # noq
 async def test_the_mac_being_shut_is_news_once_a_day(server, vault, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
 
-    from sommus import status
+    from sommus import config, status
 
+    monkeypatch.setattr(config, "section", lambda _name: {"mac_alert": True})
     events = iter(["down", "back", "down", "back", "down"])
     monkeypatch.setattr(status.presence, "observe", lambda *a: next(events))
     monkeypatch.setattr(status.presence, "since", datetime(2026, 11, 20, 11, 0), raising=False)
@@ -204,3 +205,15 @@ async def test_the_mac_being_shut_is_news_once_a_day(server, vault, monkeypatch)
     assert len(server.told) == 2 and "offline" in server.told[0] and "back online" in server.told[1]
     await server.check_mac(datetime(2026, 11, 21, 12, tzinfo=ZONE))
     assert len(server.told) == 3
+
+
+async def test_a_mac_that_is_off_on_purpose_is_not_reported(server, vault, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from sommus import config, status
+
+    monkeypatch.setattr(config, "section", lambda _name: {"mac_alert": False})
+    monkeypatch.setattr(status.presence, "observe", lambda *a: "down")
+    server.cfg = SimpleNamespace(nodes=[SimpleNamespace(name="laptop", where="mac")])
+    await server.check_mac(datetime(2026, 12, 24, 12, tzinfo=ZONE))
+    assert server.told == []
